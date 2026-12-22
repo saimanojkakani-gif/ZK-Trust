@@ -1,0 +1,21 @@
+{
+  "all": true,
+  "include": [
+    "backend/src/controllers/**/*.js",
+    "backend/src/services/**/*.js",
+    "backend/src/middleware/**/*.js"
+  ],
+  "exclude": [
+    "**/node_modules/**",
+    "tests/**",
+    "scripts/**",
+    "frontend/**",
+    "circuits/**",
+    "backend/src/db/**",
+    "backend/src/config/**",
+    "backend/src/server.js"
+  ],
+  "reporter": ["text", "text-summary"],
+  "check-coverage": true,
+  "lines": 60
+}

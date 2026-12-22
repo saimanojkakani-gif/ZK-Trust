@@ -4,8 +4,13 @@
   "description": "ZK-Trust: Privacy-Preserving Digital Identity Verification using Circom & Groth16",
   "type": "module",
   "scripts": {
+    "setup": "node scripts/setup.js",
+    "start:all": "node scripts/start-all.js",
     "dev:backend": "cd backend && npm run dev",
     "dev:frontend": "cd frontend && npm run dev",
+    "test": "c8 --config .c8rc.json node scripts/run-all-tests.js",
+    "test:performance": "node scripts/performance-test.js",
+    "test:e2e": "node tests/e2e_workflow.test.js",
     "test:integration": "node tests/integration.test.js"
   },
   "keywords": [
@@ -18,5 +23,8 @@
     "cybersecurity"
   ],
   "author": "ZK-Trust Team",
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "c8": "^12.0.0"
+  }
 }

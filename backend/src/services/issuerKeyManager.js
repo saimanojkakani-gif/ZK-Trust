@@ -93,10 +93,15 @@ export async function initIssuerKeys() {
       // 1. Upsert Organization
       const existingOrg = await query('SELECT org_id FROM organizations WHERE org_id = $1', [def.orgId]);
       if (existingOrg.rows.length === 0) {
+        const normalizedEmail = def.contactEmail ? def.contactEmail.trim().toLowerCase() : null;
+        const domainFromWebsite = def.website
+          ? def.website.replace(/^https?:\/\//, '').split('/')[0].toLowerCase()
+          : null;
         await query(
-          `INSERT INTO organizations (org_id, name, org_type, contact_email, website, is_verified)
-           VALUES ($1, $2, $3, $4, $5, true)`,
-          [def.orgId, def.orgName, def.orgType, def.contactEmail, def.website]
+          `INSERT INTO organizations
+            (org_id, name, org_type, contact_email, registrar_email, institutional_domain, email_verified, email_verified_at, website, is_verified)
+           VALUES ($1, $2, $3, $4, $5, $6, true, CURRENT_TIMESTAMP, $7, true)`,
+          [def.orgId, def.orgName, def.orgType, normalizedEmail, normalizedEmail, domainFromWebsite, def.website]
         );
       }
 

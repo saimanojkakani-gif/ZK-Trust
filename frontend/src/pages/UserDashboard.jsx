@@ -1,16 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
-  LayoutDashboard,
   ShieldCheck,
   Wallet,
   Landmark,
-  CheckCircle2,
-  Clock,
   ArrowRight,
-  Sparkles,
-  Lock,
-  EyeOff,
   History,
   GraduationCap,
   FileCheck2,
@@ -23,7 +18,7 @@ import { useWallet } from '../context/WalletContext';
 import { apiService } from '../services/api';
 
 export default function UserDashboard() {
-  const navigate = useNavigate();
+  const { t } = useTranslation();
   const { credentials } = useWallet();
   const [recentLogs, setRecentLogs] = useState([]);
   const [stats, setStats] = useState({ totalLogs: 0, validCount: 0 });
@@ -52,97 +47,102 @@ export default function UserDashboard() {
 
   const featureCards = [
     {
-      title: 'Student Verification',
-      desc: 'Collegiate enrollment proofs with accredited university keys',
+      title: t('dashboard.features.studentTitle'),
+      desc: t('dashboard.features.studentDesc'),
       icon: GraduationCap,
       path: '/student',
-      badge: 'Feature 1',
+      badge: 'R1 / F1',
       color: 'from-emerald-600 to-teal-700',
     },
     {
-      title: 'Dynamic Age Proof',
-      desc: '18+, 21+, and custom thresholds with Groth16 SnarkJS',
+      title: t('dashboard.features.ageTitle'),
+      desc: t('dashboard.features.ageDesc'),
       icon: Zap,
       path: '/age-verification',
-      badge: 'Feature 2',
+      badge: 'R2 / F2',
       color: 'from-cyan-600 to-blue-700',
     },
     {
-      title: 'Privacy-Preserving KYC',
-      desc: 'Tier 1-3 AML compliance proof with zero document leakage',
+      title: t('dashboard.features.kycTitle'),
+      desc: t('dashboard.features.kycDesc'),
       icon: FileCheck2,
       path: '/kyc',
-      badge: 'Feature 3',
+      badge: 'F3',
       color: 'from-purple-600 to-indigo-700',
     },
     {
-      title: 'QR-Based Identity',
-      desc: 'Contactless challenge handshake and mobile wallet scan',
+      title: t('dashboard.features.qrTitle'),
+      desc: t('dashboard.features.qrDesc'),
       icon: QrCode,
       path: '/qr',
-      badge: 'Feature 4',
+      badge: 'R1 / F4',
       color: 'from-blue-600 to-cyan-700',
     },
     {
-      title: 'Multi-Issuer Mint',
-      desc: 'Mint collegiate, civil, and KYC credentials with Ed25519',
+      title: t('dashboard.features.issuerTitle'),
+      desc: t('dashboard.features.issuerDesc'),
       icon: Landmark,
       path: '/issuer',
-      badge: 'Feature 5',
+      badge: 'R1 / F5',
       color: 'from-indigo-600 to-violet-700',
     },
     {
-      title: 'Revocation Hub',
-      desc: 'Live cryptographic revocation registry & lifecycle control',
+      title: t('dashboard.features.revocationTitle'),
+      desc: t('dashboard.features.revocationDesc'),
       icon: ShieldAlert,
       path: '/credentials',
-      badge: 'Feature 6',
+      badge: 'R1 / F6',
       color: 'from-rose-600 to-red-700',
     },
     {
-      title: 'EVM Issuer Registry',
-      desc: 'Smart contract transparency anchor on Ethereum Sepolia',
+      title: t('dashboard.features.blockchainTitle'),
+      desc: t('dashboard.features.blockchainDesc'),
       icon: Link2,
       path: '/blockchain',
-      badge: 'Feature 7',
+      badge: 'F7',
       color: 'from-indigo-600 to-blue-800',
     },
     {
-      title: 'Privacy Audit Logs',
-      desc: 'Filterable zero-knowledge verification audit trail',
+      title: t('dashboard.features.auditTitle'),
+      desc: t('dashboard.features.auditDesc'),
       icon: History,
       path: '/audit',
-      badge: 'Feature 10',
+      badge: 'R3 / F10',
       color: 'from-slate-700 to-slate-800',
     },
   ];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+    <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6 sm:space-y-8">
       {/* Hero Welcome */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/40 to-slate-900 border border-cyan-500/20 p-8 shadow-2xl">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/40 to-slate-900 border border-cyan-500/20 p-5 sm:p-8 shadow-2xl">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="space-y-2 min-w-0">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Zero-Knowledge Digital Identity Ecosystem</span>
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('dashboard.badge')}</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              ZK-Trust Command Center
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('dashboard.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Prove facts about your identity without handing over your personal documents. Backed by Circom 2.2, Groth16
-              ZK-SNARKs on BN254, Ed25519 issuer signatures, and EVM on-chain trust anchors.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('dashboard.subtitle')}
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0 self-start md:self-auto">
+          <div className="flex flex-wrap items-center gap-3 shrink-0 self-start md:self-auto">
             <Link
               to="/wallet"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-sm transition-all shadow-lg shadow-cyan-950"
+              className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-xs sm:text-sm transition-all shadow-lg shadow-cyan-950"
             >
-              <Wallet className="w-4 h-4" />
-              <span>Open Wallet ({credentials.length})</span>
+              <Wallet className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t('dashboard.openWallet')} ({credentials.length})</span>
+            </Link>
+            <Link
+              to="/verifier"
+              className="cyber-btn-secondary px-4 py-2.5 text-xs sm:text-sm"
+            >
+              <span>{t('dashboard.verifyNow')}</span>
             </Link>
           </div>
         </div>
@@ -152,44 +152,43 @@ export default function UserDashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2">
           <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">
-            Wallet Credentials
+            {t('dashboard.statCredentials')}
           </span>
-          <div className="text-2xl font-black text-cyan-400">{credentials.length} Active</div>
-          <p className="text-[10px] text-slate-500">Student, Age, KYC & Human</p>
+          <div className="text-2xl font-black text-cyan-400">{credentials.length}</div>
+          <p className="text-[11px] text-slate-400">Age, Student, KYC & Human</p>
         </div>
 
         <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2">
           <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">
-            Verification Events
+            {t('dashboard.statVerifications')}
           </span>
-          <div className="text-2xl font-black text-emerald-400">{stats.totalLogs} Logged</div>
-          <p className="text-[10px] text-slate-500">{stats.validCount} Valid Proofs</p>
+          <div className="text-2xl font-black text-emerald-400">{stats.totalLogs}</div>
+          <p className="text-[11px] text-slate-400">{t('dashboard.statValid')}: {stats.validCount}</p>
         </div>
 
         <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2">
           <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">
-            ZK Privacy Guarantee
+            {t('dashboard.statValid')}
           </span>
-          <div className="text-2xl font-black text-white">0 Bytes Leaked</div>
-          <p className="text-[10px] text-emerald-400 font-bold">100% Zero-Knowledge</p>
+          <div className="text-2xl font-black text-white">0 Bytes</div>
+          <p className="text-[11px] text-emerald-400 font-bold">Zero-Knowledge</p>
         </div>
 
         <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2">
           <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">
-            On-Chain Trust Anchor
+            {t('dashboard.statBlockchain')}
           </span>
           <div className="text-sm font-bold text-indigo-300 truncate">
-            {blockchainInfo ? blockchainInfo.network : 'Sepolia EVM'}
+            {blockchainInfo ? blockchainInfo.network : t('dashboard.statBlockchainFallback')}
           </div>
-          <p className="text-[10px] text-slate-500">IssuerRegistry.sol</p>
+          <p className="text-[11px] text-slate-400">IssuerRegistry.sol</p>
         </div>
       </div>
 
       {/* 8 Feature Modules Hub */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-200">Identity Modules & Services</h2>
-          <span className="text-xs text-slate-500">10 Core Features Fully Integrated</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-slate-200">{t('dashboard.modulesTitle')}</h2>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -197,27 +196,27 @@ export default function UserDashboard() {
             const Icon = feat.icon;
             return (
               <Link
-                key={feat.title}
+                key={feat.path}
                 to={feat.path}
                 className="group p-5 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 transition-all hover:shadow-xl hover:-translate-y-0.5 space-y-3"
               >
-                <div className="flex items-center justify-between">
-                  <div className={`p-2.5 rounded-xl bg-gradient-to-br ${feat.color} text-white shadow-md`}>
-                    <Icon className="w-5 h-5" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className={`p-2.5 rounded-xl bg-gradient-to-br ${feat.color} text-white shadow-md shrink-0`}>
+                    <Icon className="w-5 h-5" aria-hidden="true" />
                   </div>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700 shrink-0">
                     {feat.badge}
                   </span>
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-200 text-sm group-hover:text-cyan-300 transition-colors">
+                  <h3 className="font-bold text-slate-200 text-sm group-hover:text-cyan-300 transition-colors break-words">
                     {feat.title}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-1 line-clamp-2">{feat.desc}</p>
+                  <p className="text-xs text-slate-400 mt-1 line-clamp-2 break-words">{feat.desc}</p>
                 </div>
                 <div className="flex items-center gap-1 text-[11px] font-semibold text-cyan-400 group-hover:gap-1.5 transition-all">
-                  <span>Launch module</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>{t('common.next')}</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 </div>
               </Link>
             );
@@ -226,19 +225,19 @@ export default function UserDashboard() {
       </div>
 
       {/* Recent Verifications Feed */}
-      <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-6 space-y-4 shadow-xl">
-        <div className="flex items-center justify-between">
+      <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 sm:p-6 space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-200 flex items-center gap-2">
-            <History className="w-4 h-4 text-cyan-400" />
-            <span>Recent Zero-Knowledge Verifications</span>
+            <History className="w-4 h-4 text-cyan-400 shrink-0" aria-hidden="true" />
+            <span>{t('dashboard.recentActivityTitle')}</span>
           </h2>
           <Link to="/audit" className="text-xs text-cyan-400 hover:text-cyan-300 font-semibold">
-            View full audit trail &rarr;
+            {t('dashboard.viewAllLogs')} &rarr;
           </Link>
         </div>
 
         {recentLogs.length === 0 ? (
-          <p className="text-xs text-slate-500 py-4 text-center">No verifications recorded yet.</p>
+          <p className="text-xs text-slate-400 py-4 text-center">{t('dashboard.noActivity')}</p>
         ) : (
           <div className="space-y-2">
             {recentLogs.map((log) => (
@@ -246,14 +245,14 @@ export default function UserDashboard() {
                 key={log.id}
                 className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-slate-200">{log.verifier_name}</div>
-                  <div className="text-[11px] text-slate-400">
-                    Claim:{' '}
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-semibold text-slate-200 break-words">{log.verifier_name}</div>
+                  <div className="text-[11px] text-slate-400 break-words">
+                    {t('audit.claimType')}:{' '}
                     <span className="font-mono text-cyan-400 font-bold">{log.requested_claim}</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 shrink-0">
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                       log.result === 'VALID'
@@ -263,7 +262,7 @@ export default function UserDashboard() {
                   >
                     {log.result}
                   </span>
-                  <span className="text-[10px] text-slate-500 font-mono">
+                  <span className="text-[10px] text-slate-400 font-mono">
                     {new Date(log.verified_at).toLocaleTimeString()}
                   </span>
                 </div>

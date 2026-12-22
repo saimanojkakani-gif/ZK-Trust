@@ -10,6 +10,19 @@ import { getIssuerKeyPair, registerCustomIssuerKeys } from '../services/issuerKe
 import { query } from '../db/index.js';
 import { config } from '../config/index.js';
 import { registerOnchainIssuer } from '../services/blockchainService.js';
+import {
+  calculateOneMonthExpiry,
+  isCredentialExpired,
+  getUtcDaysRemaining,
+  syncExpiredCredentials,
+} from '../services/credentialLifecycleService.js';
+import {
+  validateEmailFormat,
+  validateDomainFormat,
+  checkInstitutionalDomainMatch,
+  checkDuplicateRegistrarEmail,
+  hashVerificationToken,
+} from '../services/emailValidationService.js';
 
 /**
  * Helper to verify that an issuer is authorized and active before issuance.
@@ -67,6 +80,7 @@ export async function getIssuerProfile(req, res) {
 
 /**
  * Registers an accredited University or College as a trusted issuer (Feature 1 & 5).
+ * Requires validated, unique, domain-matched, and OTP-verified registrar email.
  */
 export async function registerUniversity(req, res) {
   try {
@@ -75,35 +89,160 @@ export async function registerUniversity(req, res) {
       officialDomain,
       country = 'US',
       contactEmail,
+      registrarEmail,
+      verificationToken,
       accreditationBody = 'Higher Learning Commission (HLC)',
       departments = ['Computer Science', 'Engineering', 'Mathematics', 'Medicine', 'Business'],
-    } = req.body;
+    } = req.body || {};
 
-    if (!universityName || !officialDomain) {
+    const cleanUniName = typeof universityName === 'string' ? universityName.trim() : '';
+    const rawEmail = contactEmail ?? registrarEmail;
+
+    if (!cleanUniName || !officialDomain) {
       return res.status(400).json({ error: 'universityName and officialDomain are required.' });
     }
 
-    const slug = universityName.toLowerCase().replace(/[^a-z0-9]/g, '-');
+    // 1. Validate official institutional domain format
+    const domainCheck = validateDomainFormat(officialDomain);
+    if (!domainCheck.valid) {
+      return res.status(400).json({
+        code: 'INVALID_INSTITUTIONAL_DOMAIN',
+        error: `Official institutional domain is invalid: ${domainCheck.error}`,
+      });
+    }
+    const normalizedOfficialDomain = domainCheck.domain;
+
+    // 2. Validate registrar email format
+    const emailCheck = validateEmailFormat(rawEmail);
+    if (!emailCheck.valid) {
+      return res.status(400).json({
+        code: 'INVALID_EMAIL_FORMAT',
+        error: emailCheck.error,
+      });
+    }
+    const normalizedEmail = emailCheck.normalizedEmail;
+
+    // 3. Enforce institutional domain matching policy (never silently accept mismatched domains)
+    const matchCheck = checkInstitutionalDomainMatch(emailCheck.domain, normalizedOfficialDomain);
+    if (!matchCheck.matched) {
+      return res.status(400).json({
+        code: 'DOMAIN_MISMATCH',
+        error: matchCheck.warning,
+      });
+    }
+
+    // 4. Case-insensitive duplicate email detection
+    const duplicateCheck = await checkDuplicateRegistrarEmail(normalizedEmail);
+    if (duplicateCheck.isDuplicate) {
+      return res.status(409).json({
+        code: 'DUPLICATE_EMAIL',
+        error: duplicateCheck.message,
+      });
+    }
+
+    // 5. Require server-side OTP email ownership verification (cannot be bypassed via direct API call)
+    if (!verificationToken || typeof verificationToken !== 'string' || !verificationToken.trim()) {
+      return res.status(403).json({
+        code: 'EMAIL_NOT_VERIFIED',
+        error: 'Registrar email ownership has not been verified. Complete OTP verification before registering the university.',
+      });
+    }
+
+    const tokenHash = hashVerificationToken(verificationToken.trim());
+    const verificationResult = await query(
+      `SELECT id, email, institutional_domain, verified_at, token_expires_at, token_consumed
+       FROM email_otp_verifications
+       WHERE email = $1
+         AND verification_token_hash = $2
+       LIMIT 1`,
+      [normalizedEmail, tokenHash]
+    );
+
+    if (verificationResult.rows.length === 0) {
+      return res.status(403).json({
+        code: 'EMAIL_NOT_VERIFIED',
+        error: 'Invalid email verification token. Please verify your registrar email via OTP again.',
+      });
+    }
+
+    const verificationRecord = verificationResult.rows[0];
+
+    if (!verificationRecord.verified_at) {
+      return res.status(403).json({
+        code: 'EMAIL_NOT_VERIFIED',
+        error: 'Registrar email has not completed OTP verification.',
+      });
+    }
+
+    if (verificationRecord.token_consumed) {
+      return res.status(403).json({
+        code: 'VERIFICATION_TOKEN_USED',
+        error: 'This email verification has already been used. Please verify your email again.',
+      });
+    }
+
+    if (new Date(verificationRecord.token_expires_at).getTime() < Date.now()) {
+      return res.status(403).json({
+        code: 'VERIFICATION_TOKEN_EXPIRED',
+        error: 'Email verification session has expired. Please request and verify a new OTP.',
+      });
+    }
+
+    if (verificationRecord.institutional_domain !== normalizedOfficialDomain) {
+      return res.status(403).json({
+        code: 'DOMAIN_CHANGED',
+        error: 'Institutional domain does not match the domain verified by OTP. Please re-verify your email.',
+      });
+    }
+
+    const slug = cleanUniName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (!slug) {
+      return res.status(400).json({ error: 'University name must contain alphanumeric characters.' });
+    }
     const orgId = `org:univ:${slug}`;
     const issuerId = `did:zktrust:issuer:${slug}`;
 
-    // 1. Insert into organizations
+    // 6. Prevent duplicate organization / issuer records
     const existingOrg = await query('SELECT org_id FROM organizations WHERE org_id = $1', [orgId]);
-    if (existingOrg.rows.length === 0) {
-      await query(
-        `INSERT INTO organizations (org_id, name, org_type, contact_email, website, is_verified)
-         VALUES ($1, $2, 'UNIVERSITY', $3, $4, true)`,
-        [orgId, universityName, contactEmail || `registrar@${officialDomain}`, `https://${officialDomain}`]
-      );
+    const existingIssuer = await query('SELECT issuer_id FROM issuers WHERE issuer_id = $1', [issuerId]);
+    if (existingOrg.rows.length > 0 || existingIssuer.rows.length > 0) {
+      return res.status(409).json({
+        code: 'DUPLICATE_UNIVERSITY',
+        error: `A university with name "${cleanUniName}" is already registered.`,
+      });
     }
 
-    // 2. Generate University Ed25519 Keypair
+    const emailVerifiedAt = new Date(verificationRecord.verified_at).toISOString();
+
+    // 7. Insert verified university organization
+    await query(
+      `INSERT INTO organizations
+        (org_id, name, org_type, contact_email, registrar_email, institutional_domain, email_verified, email_verified_at, website, is_verified)
+       VALUES ($1, $2, 'UNIVERSITY', $3, $4, $5, true, $6, $7, true)`,
+      [
+        orgId,
+        cleanUniName,
+        normalizedEmail,
+        normalizedEmail,
+        normalizedOfficialDomain,
+        emailVerifiedAt,
+        `https://${normalizedOfficialDomain}`,
+      ]
+    );
+
+    // 8. Consume verification token (single-use)
+    await query(
+      `UPDATE email_otp_verifications SET token_consumed = true WHERE id = $1`,
+      [verificationRecord.id]
+    );
+
+    // 9. Generate University Ed25519 Keypair
     const keyPair = generateEd25519KeyPair();
     registerCustomIssuerKeys(issuerId, keyPair);
 
     const onchainAddress = '0x' + Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
 
-    // 3. Insert into issuers
+    // 10. Insert into issuers
     await query(
       `INSERT INTO issuers 
         (issuer_id, org_id, name, issuer_type, public_key, is_active, description, onchain_address)
@@ -111,25 +250,29 @@ export async function registerUniversity(req, res) {
       [
         issuerId,
         orgId,
-        `${universityName} Academic Registrar`,
+        `${cleanUniName} Academic Registrar`,
         keyPair.publicKey,
         `Accredited by ${accreditationBody}. Authorized to issue collegiate credentials.`,
         onchainAddress,
       ]
     );
 
-    // 4. Sync on-chain
-    await registerOnchainIssuer(issuerId, `${universityName} Academic Registrar`, 'UNIVERSITY', keyPair.publicKey, onchainAddress);
+    // 11. Sync on-chain
+    await registerOnchainIssuer(issuerId, `${cleanUniName} Academic Registrar`, 'UNIVERSITY', keyPair.publicKey, onchainAddress);
 
-    console.log(`[Collegiate Registry] University registered: ${universityName} (${issuerId})`);
+    console.log(`[Collegiate Registry] University registered: ${cleanUniName} (${issuerId}) [emailVerified=true]`);
 
     return res.status(201).json({
       message: 'Collegiate issuer authority successfully accredited and registered.',
       university: {
         issuerId,
         orgId,
-        universityName,
-        officialDomain,
+        universityName: cleanUniName,
+        officialDomain: normalizedOfficialDomain,
+        institutionalDomain: normalizedOfficialDomain,
+        registrarEmail: normalizedEmail,
+        emailVerified: true,
+        emailVerifiedAt,
         accreditationBody,
         departments,
         publicKey: keyPair.publicKey,
@@ -138,6 +281,12 @@ export async function registerUniversity(req, res) {
       },
     });
   } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({
+        code: 'DUPLICATE_EMAIL',
+        error: 'This email address or university is already registered. Please use another institutional email address or contact the administrator.',
+      });
+    }
     console.error('University registration error:', err);
     return res.status(500).json({ error: `University registration failed: ${err.message}` });
   }
@@ -151,12 +300,15 @@ export async function listColleges(req, res) {
     const result = await query(
       `SELECT i.issuer_id, i.name, i.public_key, i.is_active, i.description, i.onchain_address,
               o.name as org_name, o.website as official_domain, o.contact_email,
+              o.registrar_email, o.institutional_domain, o.email_verified, o.email_verified_at,
               COUNT(c.credential_id) as total_students_issued
        FROM issuers i
        JOIN organizations o ON i.org_id = o.org_id
        LEFT JOIN credentials c ON i.issuer_id = c.issuer_id AND c.credential_type = 'STUDENT'
        WHERE i.issuer_type = 'UNIVERSITY'
-       GROUP BY i.issuer_id, i.name, i.public_key, i.is_active, i.description, i.onchain_address, o.name, o.website, o.contact_email
+       GROUP BY i.issuer_id, i.name, i.public_key, i.is_active, i.description, i.onchain_address,
+                o.name, o.website, o.contact_email, o.registrar_email, o.institutional_domain,
+                o.email_verified, o.email_verified_at
        ORDER BY o.name ASC`
     );
     return res.json({ colleges: result.rows });
@@ -201,7 +353,9 @@ export async function issueCredential(req, res) {
 
     const credentialId = 'cred_age_' + crypto.randomUUID();
     const issuedAt = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt = calculateOneMonthExpiry(new Date(issuedAt));
+    const holderUserId = req.body?.holderUserId || (req.user?.role === 'HOLDER' ? req.user.id : null);
+    const holderEmail = (req.body?.holderEmail || (req.user?.role === 'HOLDER' ? req.user.email : null) || '').trim().toLowerCase() || null;
 
     const canonicalPayload = {
       credentialId,
@@ -216,9 +370,9 @@ export async function issueCredential(req, res) {
 
     await query(
       `INSERT INTO credentials 
-        (credential_id, issuer_id, credential_type, commitment, issued_at, expires_at, status, issuer_signature)
-       VALUES ($1, $2, 'AGE', $3, $4, $5, 'ACTIVE', $6)`,
-      [credentialId, targetIssuerId, commitment, issuedAt, expiresAt, issuerSignature]
+        (credential_id, issuer_id, holder_user_id, holder_email, credential_type, commitment, issued_at, expires_at, status, issuer_signature)
+       VALUES ($1, $2, $3, $4, 'AGE', $5, $6, $7, 'ACTIVE', $8)`,
+      [credentialId, targetIssuerId, holderUserId, holderEmail, commitment, issuedAt, expiresAt, issuerSignature]
     );
 
     return res.status(201).json({
@@ -287,7 +441,9 @@ export async function issueStudentCredential(req, res) {
 
     const credentialId = 'cred_stu_' + crypto.randomUUID();
     const issuedAt = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt = calculateOneMonthExpiry(new Date(issuedAt));
+    const holderUserId = req.body?.holderUserId || (req.user?.role === 'HOLDER' ? req.user.id : null);
+    const holderEmail = (req.body?.holderEmail || (req.user?.role === 'HOLDER' ? req.user.email : null) || '').trim().toLowerCase() || null;
 
     const canonicalPayload = {
       credentialId,
@@ -303,9 +459,9 @@ export async function issueStudentCredential(req, res) {
     // Store in credentials table
     await query(
       `INSERT INTO credentials 
-        (credential_id, issuer_id, credential_type, commitment, issued_at, expires_at, status, issuer_signature)
-       VALUES ($1, $2, 'STUDENT', $3, $4, $5, 'ACTIVE', $6)`,
-      [credentialId, issuerId, commitment, issuedAt, expiresAt, issuerSignature]
+        (credential_id, issuer_id, holder_user_id, holder_email, credential_type, commitment, issued_at, expires_at, status, issuer_signature)
+       VALUES ($1, $2, $3, $4, 'STUDENT', $5, $6, $7, 'ACTIVE', $8)`,
+      [credentialId, issuerId, holderUserId, holderEmail, commitment, issuedAt, expiresAt, issuerSignature]
     );
 
     // Store student specific details
@@ -317,7 +473,7 @@ export async function issueStudentCredential(req, res) {
       [credentialId, issuerId, studentIdHash, department, course, validatedGradYear, enrollmentStatus]
     );
 
-    console.log(`[Student Issuer] Credential issued for ${studentId} at ${collegeName}`);
+    console.log(`[Student Issuer] Credential issued (${credentialId}) at ${collegeName}`);
 
     return res.status(201).json({
       message: 'Student credential successfully issued.',
@@ -380,7 +536,9 @@ export async function issueKycCredential(req, res) {
 
     const credentialId = 'cred_kyc_' + crypto.randomUUID();
     const issuedAt = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt = calculateOneMonthExpiry(new Date(issuedAt));
+    const holderUserId = req.body?.holderUserId || (req.user?.role === 'HOLDER' ? req.user.id : null);
+    const holderEmail = (req.body?.holderEmail || (req.user?.role === 'HOLDER' ? req.user.email : null) || '').trim().toLowerCase() || null;
 
     const canonicalPayload = {
       credentialId,
@@ -395,9 +553,9 @@ export async function issueKycCredential(req, res) {
 
     await query(
       `INSERT INTO credentials 
-        (credential_id, issuer_id, credential_type, commitment, issued_at, expires_at, status, issuer_signature)
-       VALUES ($1, $2, 'KYC', $3, $4, $5, 'ACTIVE', $6)`,
-      [credentialId, issuerId, commitment, issuedAt, expiresAt, issuerSignature]
+        (credential_id, issuer_id, holder_user_id, holder_email, credential_type, commitment, issued_at, expires_at, status, issuer_signature)
+       VALUES ($1, $2, $3, $4, 'KYC', $5, $6, $7, 'ACTIVE', $8)`,
+      [credentialId, issuerId, holderUserId, holderEmail, commitment, issuedAt, expiresAt, issuerSignature]
     );
 
     const idTypeHash = hashStringToField(idType + ':' + crypto.randomUUID());
@@ -462,7 +620,9 @@ export async function issueHumanCredential(req, res) {
 
     const credentialId = 'cred_hum_' + crypto.randomUUID();
     const issuedAt = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt = calculateOneMonthExpiry(new Date(issuedAt));
+    const holderUserId = req.body?.holderUserId || (req.user?.role === 'HOLDER' ? req.user.id : null);
+    const holderEmail = (req.body?.holderEmail || (req.user?.role === 'HOLDER' ? req.user.email : null) || '').trim().toLowerCase() || null;
 
     const canonicalPayload = {
       credentialId,
@@ -477,9 +637,9 @@ export async function issueHumanCredential(req, res) {
 
     await query(
       `INSERT INTO credentials 
-        (credential_id, issuer_id, credential_type, commitment, issued_at, expires_at, status, issuer_signature)
-       VALUES ($1, $2, 'HUMAN', $3, $4, $5, 'ACTIVE', $6)`,
-      [credentialId, issuerId, commitment, issuedAt, expiresAt, issuerSignature]
+        (credential_id, issuer_id, holder_user_id, holder_email, credential_type, commitment, issued_at, expires_at, status, issuer_signature)
+       VALUES ($1, $2, $3, $4, 'HUMAN', $5, $6, $7, 'ACTIVE', $8)`,
+      [credentialId, issuerId, holderUserId, holderEmail, commitment, issuedAt, expiresAt, issuerSignature]
     );
 
     await query(
@@ -527,7 +687,8 @@ export async function getIssuerDashboard(req, res) {
 
     const issuerResult = await query(
       `SELECT i.issuer_id, i.name, i.issuer_type, i.public_key, i.is_active, i.description, i.onchain_address,
-              o.name as org_name, o.website as org_website, o.contact_email
+              o.name as org_name, o.website as org_website, o.contact_email,
+              o.registrar_email, o.institutional_domain, o.email_verified, o.email_verified_at
        FROM issuers i
        LEFT JOIN organizations o ON i.org_id = o.org_id
        WHERE i.issuer_id = $1`,
@@ -540,19 +701,25 @@ export async function getIssuerDashboard(req, res) {
 
     const issuer = issuerResult.rows[0];
 
+    // Auto-transition ACTIVE credentials past UTC expiration to EXPIRED (never touches REVOKED)
+    await syncExpiredCredentials();
+
     // Count statistics
+    const soonThreshold = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
     const statsResult = await query(
       `SELECT 
         COUNT(*) as total_issued,
         COUNT(CASE WHEN status = 'ACTIVE' THEN 1 END) as active_count,
         COUNT(CASE WHEN status = 'REVOKED' THEN 1 END) as revoked_count,
+        COUNT(CASE WHEN status = 'EXPIRED' THEN 1 END) as expired_count,
+        COUNT(CASE WHEN status = 'ACTIVE' AND expires_at <= $2 THEN 1 END) as expiring_soon_count,
         COUNT(CASE WHEN credential_type = 'STUDENT' THEN 1 END) as student_count,
         COUNT(CASE WHEN credential_type = 'AGE' THEN 1 END) as age_count,
         COUNT(CASE WHEN credential_type = 'KYC' THEN 1 END) as kyc_count,
         COUNT(CASE WHEN credential_type = 'HUMAN' THEN 1 END) as human_count
        FROM credentials 
        WHERE issuer_id = $1`,
-      [issuerId]
+      [issuerId, soonThreshold]
     );
 
     const recentResult = await query(
@@ -616,6 +783,7 @@ export async function rotateIssuerKey(req, res) {
 export async function getCredentialStatus(req, res) {
   try {
     const { id } = req.params;
+    await syncExpiredCredentials();
     const result = await query(
       `SELECT c.credential_id, c.issuer_id, c.credential_type, c.status, c.issued_at, c.expires_at,
               r.reason as revocation_reason, r.revoked_at
@@ -631,7 +799,9 @@ export async function getCredentialStatus(req, res) {
 
     const cred = result.rows[0];
     const isRevoked = cred.status === 'REVOKED' || !!cred.revocation_reason;
-    const isExpired = new Date(cred.expires_at) < new Date();
+    const isExpired = isCredentialExpired(cred.expires_at) || cred.status === 'EXPIRED';
+    const daysRemaining = getUtcDaysRemaining(cred.expires_at);
+    const isExpiringSoon = !isRevoked && !isExpired && daysRemaining >= 0 && daysRemaining <= 7;
     const effectiveStatus = isRevoked ? 'REVOKED' : isExpired ? 'EXPIRED' : cred.status;
 
     return res.json({
@@ -641,6 +811,8 @@ export async function getCredentialStatus(req, res) {
       status: effectiveStatus,
       isRevoked,
       isExpired,
+      isExpiringSoon,
+      daysRemaining,
       revocationReason: cred.revocation_reason || null,
       issuedAt: cred.issued_at,
       expiresAt: cred.expires_at,
@@ -656,6 +828,7 @@ export async function getCredentialStatus(req, res) {
 export async function listCredentials(req, res) {
   try {
     const { issuerId, credentialType } = req.query;
+    await syncExpiredCredentials();
     let queryText = `
       SELECT c.credential_id, c.issuer_id, c.credential_type, c.status, c.issued_at, c.expires_at,
              i.name as issuer_name,

@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import jsQR from 'jsqr';
 import {
   CheckCircle2,
   XCircle,
@@ -11,13 +13,18 @@ import {
   ArrowRight,
   EyeOff,
   Sliders,
+  Upload,
+  QrCode,
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
+import { useAccessibility } from '../context/AccessibilityContext';
 import { apiService } from '../services/api';
 import { generateAgeProof } from '../services/zkProver';
 import ConsentModal from '../components/ConsentModal';
 
 export default function VerifierPortal() {
+  const { t } = useTranslation();
+  const { notify } = useAccessibility();
   const {
     credential,
     privateData,
@@ -30,11 +37,33 @@ export default function VerifierPortal() {
   const [verifierName, setVerifierName] = useState('FinTech Digital Exchange');
   const [purpose, setPurpose] = useState('Regulatory compliance verification for financial services');
   const [minAge, setMinAge] = useState(18);
+  const [events, setEvents] = useState([]);
+  const [selectedEventId, setSelectedEventId] = useState('');
   const [isCreatingChallenge, setIsCreatingChallenge] = useState(false);
   const [isProving, setIsProving] = useState(false);
+  const [isVerifyingQr, setIsVerifyingQr] = useState(false);
   const [verificationResult, setVerificationResult] = useState(null);
   const [tamperMode, setTamperMode] = useState('none'); // 'none' | 'tamper_proof' | 'tamper_commitment' | 'tamper_issuer'
   const [errorMessage, setErrorMessage] = useState(null);
+  const lastVerifiedSubmissionRef = useRef(null);
+  const qrFileInputRef = useRef(null);
+
+  useEffect(() => {
+    apiService
+      .getVerifierEvents()
+      .then((data) => setEvents(data.events || []))
+      .catch(() => {});
+  }, []);
+
+  const handleSelectEvent = (eventId) => {
+    setSelectedEventId(eventId);
+    const ev = events.find((item) => item.eventId === eventId);
+    if (ev) {
+      setVerifierName(ev.verifierName);
+      setPurpose(ev.description);
+      setMinAge(ev.minAge || 18);
+    }
+  };
 
   // 1. Create a verification challenge
   const handleCreateChallenge = async (e) => {
@@ -42,16 +71,26 @@ export default function VerifierPortal() {
     setIsCreatingChallenge(true);
     setErrorMessage(null);
     setVerificationResult(null);
+    lastVerifiedSubmissionRef.current = null;
 
     try {
+      const selectedEvent = events.find((item) => item.eventId === selectedEventId);
       const challenge = await apiService.createChallenge({
+        eventId: selectedEventId || null,
+        verifierId: selectedEvent?.verifierId || 'verifier:demo-relying-party',
         verifierName,
         purpose,
         minAge: parseInt(minAge, 10),
       });
       setActiveChallenge(challenge);
+      notify({
+        type: 'info',
+        message: t('accessibility.voiceMessages.challengeCreated'),
+      });
     } catch (err) {
-      setErrorMessage(err.response?.data?.error || err.message);
+      const msg = err.response?.data?.error || err.message;
+      setErrorMessage(msg);
+      notify({ type: 'error', message: msg });
     } finally {
       setIsCreatingChallenge(false);
     }
@@ -108,25 +147,54 @@ export default function VerifierPortal() {
         credPayloadToSend.issuerId = 'did:zktrust:untrusted:malicious-actor';
       }
 
-      const res = await apiService.verifyProof({
+      const submissionPayload = {
         requestId: activeChallenge.requestId,
+        eventId: activeChallenge.eventId || selectedEventId || null,
         proof: proofToSend,
         publicSignals: signalsToSend,
         credentialPayload: credPayloadToSend,
         issuerSignature: signatureToSend,
-      });
+        proofGenerationMs: proofResult.executionTimeMs,
+      };
+
+      const res = await apiService.verifyProof(submissionPayload);
+      lastVerifiedSubmissionRef.current = submissionPayload;
 
       setVerificationResult({
         ...res,
         executionTimeMs: proofResult.executionTimeMs,
         tamperMode,
       });
+      notify({
+        type: 'success',
+        message: t('verifier.accessGranted'),
+        voiceText: t('accessibility.voiceMessages.verificationSuccess'),
+      });
       setConsentModalOpen(false);
     } catch (err) {
-      const errText = err.response?.data?.error || err.message;
+      const data = err.response?.data;
+      const errText = data?.error || err.message;
       setErrorMessage(errText);
+      const isReplay = data?.reasonCode === 'REPLAY_DETECTED';
+      const isInvalidCred = ['CREDENTIAL_REVOKED', 'INVALID_SIGNATURE', 'INVALID_PROOF'].includes(data?.reasonCode);
+      const isSecurity = isReplay || isInvalidCred;
+      notify({
+        type: isSecurity ? 'security' : 'error',
+        cueType: isSecurity ? 'security' : 'error',
+        message: errText,
+        voiceText: isReplay
+          ? t('accessibility.voiceMessages.replayDetected')
+          : isInvalidCred
+          ? 'Security alert. Invalid proof or credential detected.'
+          : t('accessibility.voiceMessages.verificationFailed'),
+      });
       setVerificationResult({
         verified: false,
+        accessDecision: data?.accessDecision || 'ACCESS_DENIED',
+        reasonCode: data?.reasonCode || 'VERIFICATION_FAILED',
+        nonceStatus: data?.nonceStatus,
+        verificationRefId: data?.verificationRefId || activeChallenge?.requestId,
+        timestamp: data?.timestamp || new Date().toISOString(),
         error: errText,
         tamperMode,
       });
@@ -145,30 +213,118 @@ export default function VerifierPortal() {
     });
   };
 
-  // Replay Attack test helper
+  // Replay Attack test helper — re-submits the EXACT same valid proof & nonce
   const handleTestReplay = async () => {
-    if (!verificationResult || !activeChallenge) {
+    if (!lastVerifiedSubmissionRef.current) {
       setErrorMessage('Perform a successful verification first to test replay protection.');
       return;
     }
     setErrorMessage(null);
 
     try {
-      // Re-submit the same request
-      await apiService.verifyProof({
-        requestId: activeChallenge.requestId,
-        proof: { pi_a: ['1','2','3'], pi_b: [['1','2'],['3','4']], pi_c: ['1','2'] },
-        publicSignals: ['1','2','3','4'],
-        credentialPayload: credential,
-        issuerSignature: credential.issuerSignature,
-      });
+      await apiService.verifyProof(lastVerifiedSubmissionRef.current);
     } catch (err) {
+      const data = err.response?.data;
+      notify({
+        type: 'security',
+        cueType: 'security',
+        message: data?.error || t('verifier.replayDetected'),
+        voiceText: t('accessibility.voiceMessages.replayDetected'),
+      });
       setVerificationResult({
         verified: false,
-        error: `Replay Prevented: ${err.response?.data?.error || err.message}`,
+        accessDecision: data?.accessDecision || 'ACCESS_DENIED',
+        reasonCode: data?.reasonCode || 'REPLAY_DETECTED',
+        nonceStatus: data?.nonceStatus || 'ALREADY_CONSUMED',
+        verificationRefId: data?.verificationRefId || lastVerifiedSubmissionRef.current.requestId,
+        timestamp: data?.timestamp || new Date().toISOString(),
+        error: data?.error || err.message,
         tamperMode: 'replay_test',
       });
     }
+  };
+
+  // Event Entry: Verify Student Credential QR Code image via existing jsQR + selective disclosure API
+  const handleScanStudentQrImage = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMessage(null);
+    setIsVerifyingQr(true);
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width || 600;
+          canvas.height = img.height || 600;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const decoded = jsQR(imageData.data, imageData.width, imageData.height, {
+            inversionAttempts: 'attemptBoth',
+          });
+
+          if (!decoded?.data) {
+            setErrorMessage('Could not decode a QR code from the selected image.');
+            setIsVerifyingQr(false);
+            return;
+          }
+
+          const parsed = JSON.parse(decoded.data);
+          if (!parsed?.credentialId || !parsed?.issuerSignature) {
+            setErrorMessage('QR code does not contain a valid exported ZK-Trust credential.');
+            setIsVerifyingQr(false);
+            return;
+          }
+
+          const selectedEvent = events.find((item) => item.eventId === selectedEventId);
+          const res = await apiService.verifySelectiveDisclosure({
+            credentialType: parsed.credentialType || 'STUDENT',
+            credentialPayload: {
+              credentialId: parsed.credentialId,
+              issuerId: parsed.issuerId,
+              commitment: parsed.commitment,
+              issuedAt: parsed.issuedAt,
+              expiresAt: parsed.expiresAt,
+            },
+            issuerSignature: parsed.issuerSignature,
+            disclosedClaims: selectedEvent?.requiredClaims || { enrollmentStatus: 'ENROLLED' },
+            eventId: selectedEventId || 'evt_hackwithaditya_2026',
+            verifierId: selectedEvent?.verifierId || 'verifier:event-gate',
+            verifierName: selectedEvent?.verifierName || verifierName,
+          });
+
+          setVerificationResult({
+            ...res,
+            tamperMode: 'student_qr_entry',
+          });
+        } catch (err) {
+          const data = err.response?.data;
+          setVerificationResult({
+            verified: false,
+            accessDecision: data?.accessDecision || 'ACCESS_DENIED',
+            reasonCode: data?.reasonCode || 'VERIFICATION_FAILED',
+            verificationRefId: data?.verificationRefId,
+            timestamp: data?.timestamp || new Date().toISOString(),
+            error: data?.error || err.message || 'QR credential verification failed.',
+            tamperMode: 'student_qr_entry',
+          });
+        } finally {
+          setIsVerifyingQr(false);
+        }
+      };
+      img.onerror = () => {
+        setErrorMessage('Failed to load the selected image file.');
+        setIsVerifyingQr(false);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   return (
@@ -180,12 +336,12 @@ export default function VerifierPortal() {
           <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
             <CheckCircle2 className="w-8 h-8" />
           </div>
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white">
-              Relying Party / Verifier Portal
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-3xl font-bold text-white break-words">
+              {t('verifier.title')}
             </h1>
-            <p className="text-sm text-slate-400">
-              Verify legal age policy claims using real Groth16 cryptographic pairings and Ed25519 issuer signatures.
+            <p className="text-xs sm:text-sm text-slate-400 break-words">
+              {t('verifier.subtitle')}
             </p>
           </div>
         </div>
@@ -210,6 +366,26 @@ export default function VerifierPortal() {
               <Clock className="w-5 h-5 text-cyan-400" />
               <span>1. Create Verification Challenge</span>
             </h2>
+
+            {events.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">
+                  Event Preset (Optional – R3 Event Entry):
+                </label>
+                <select
+                  value={selectedEventId}
+                  onChange={(e) => handleSelectEvent(e.target.value)}
+                  className="cyber-input text-xs sm:text-sm"
+                >
+                  <option value="">Custom Verifier Challenge</option>
+                  {events.map((ev) => (
+                    <option key={ev.eventId} value={ev.eventId}>
+                      {ev.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-400 mb-1">
@@ -276,6 +452,25 @@ export default function VerifierPortal() {
               <RefreshCcw className={`w-4 h-4 ${isCreatingChallenge ? 'animate-spin' : ''}`} />
               <span>Generate Fresh Nonce Challenge</span>
             </button>
+
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <button
+                type="button"
+                disabled={isVerifyingQr}
+                onClick={() => qrFileInputRef.current?.click()}
+                className="cyber-btn-secondary w-full text-xs font-semibold py-2"
+              >
+                <QrCode className="w-4 h-4 text-emerald-400" />
+                <span>{isVerifyingQr ? 'Verifying QR Credential...' : 'Verify Exported Credential QR Image'}</span>
+              </button>
+              <input
+                ref={qrFileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleScanStudentQrImage}
+                className="hidden"
+              />
+            </div>
           </form>
 
           {/* Tamper Testing Laboratory */}
@@ -420,10 +615,16 @@ export default function VerifierPortal() {
                 )}
                 <div>
                   <h3 className="font-bold text-base text-white">
-                    {verificationResult.verified ? 'Verification PASSED (Age Claim Satisfied)' : 'Verification REJECTED'}
+                    {verificationResult.verified
+                      ? 'Access Granted – Verification PASSED'
+                      : 'Access Denied – Verification REJECTED'}
                   </h3>
-                  <p className="text-xs text-slate-400">
-                    Mode: {verificationResult.tamperMode || 'standard'}
+                  <p className="text-xs text-slate-400 font-mono">
+                    Ref: {verificationResult.verificationRefId || verificationResult.requestId || 'n/a'}
+                    {verificationResult.timestamp
+                      ? ` • ${new Date(verificationResult.timestamp).toLocaleTimeString()}`
+                      : ''}
+                    {verificationResult.eventId ? ` • Event: ${verificationResult.eventId}` : ''}
                   </p>
                 </div>
               </div>

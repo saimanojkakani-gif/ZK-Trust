@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ShieldCheck,
   Calendar,
@@ -17,6 +18,7 @@ import { generateAgeProof } from '../services/zkProver';
 import { Link } from 'react-router-dom';
 
 export default function AgeVerification() {
+  const { t } = useTranslation();
   const { credentials } = useWallet();
   const [minAge, setMinAge] = useState(21);
   const [customAgeInput, setCustomAgeInput] = useState('21');
@@ -134,12 +136,11 @@ export default function AgeVerification() {
               <Zap className="w-3.5 h-3.5" />
               <span>Feature 2 • Dynamic Threshold ZK Verification</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Dynamic Age Verification
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('age.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Prove you meet 18+, 21+, or any custom age requirement using real Groth16 SNARKs without revealing your
-              date of birth, exact age, or identity documents.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('age.subtitle')}
             </p>
           </div>
 

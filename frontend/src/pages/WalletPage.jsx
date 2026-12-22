@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   ShieldCheck,
   Eye,
@@ -23,17 +24,24 @@ import {
   Check,
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
+import { useAccessibility } from '../context/AccessibilityContext';
 import { apiService } from '../services/api';
 import QrCodeSvg from '../components/QrCodeSvg';
+import { buildCredentialQrPayload } from '../utils/qrPayload';
+import { getEffectiveCredentialStatus, getRemainingValidityInfo } from '../utils/walletStore';
 
 export default function WalletPage() {
+  const { t } = useTranslation();
+  const { notify } = useAccessibility();
   const {
     credentials,
     activeCredentialId,
     setActiveCredentialId,
-    addCredential,
     removeCredential,
     updateCredentialStatus,
+    syncWalletRevocations,
+    walletError,
+    setWalletError,
     clearWallet,
   } = useWallet();
 
@@ -41,7 +49,10 @@ export default function WalletPage() {
   const [showPrivateDetails, setShowPrivateDetails] = useState(false);
   const [qrModalCred, setQrModalCred] = useState(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [requestingRenewalId, setRequestingRenewalId] = useState(null);
   const [statusMessage, setStatusMessage] = useState(null);
+  const [statusError, setStatusError] = useState(null);
   const [copiedKey, setCopiedKey] = useState(null);
 
   // Filtered credentials list
@@ -61,14 +72,79 @@ export default function WalletPage() {
     try {
       setCheckingStatus(true);
       setStatusMessage(null);
+      setStatusError(null);
       const res = await apiService.getRevocationStatus(credentialId);
       updateCredentialStatus(credentialId, res.status, res.revocationDetails);
-      setStatusMessage(`Status: ${res.status} ${res.isRevoked ? `(Reason: ${res.revocationDetails?.reason})` : ''}`);
+      const msg = `Status synced: ${res.status}${res.isRevoked ? ` (Reason: ${res.revocationDetails?.reason})` : ''}`;
+      setStatusMessage(msg);
+      notify({
+        type: res.isRevoked ? 'warning' : 'success',
+        message: msg,
+        voiceText: res.isRevoked
+          ? t('accessibility.voiceMessages.credentialRevoked')
+          : t('accessibility.voiceMessages.statusSynced'),
+      });
     } catch (err) {
-      setStatusMessage(`Status check failed: ${err.message}`);
+      const errMsg = err.response?.data?.error || err.message || 'Status check failed.';
+      setStatusError(errMsg);
+      notify({ type: 'error', message: errMsg });
     } finally {
       setCheckingStatus(false);
     }
+  };
+
+  // Sync statuses for all stored wallet credentials
+  const handleSyncAllStatuses = async () => {
+    try {
+      setSyncingAll(true);
+      setStatusMessage(null);
+      setStatusError(null);
+      const res = await syncWalletRevocations();
+      if (res.error) {
+        setStatusError(res.error);
+        notify({ type: 'error', message: res.error });
+      } else {
+        const msg = `Synchronized status for ${res.synced} credential${res.synced === 1 ? '' : 's'}.`;
+        setStatusMessage(msg);
+        notify({
+          type: 'success',
+          message: msg,
+          voiceText: t('accessibility.voiceMessages.statusSynced'),
+        });
+      }
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  const handleRequestRenewal = async (credentialId) => {
+    try {
+      setRequestingRenewalId(credentialId);
+      setStatusMessage(null);
+      setStatusError(null);
+      const res = await apiService.requestCredentialRenewal({
+        credentialId,
+        reason: 'Holder requested renewal from digital wallet',
+      });
+      const msg = res.message || 'Renewal request submitted to the authorized issuer.';
+      setStatusMessage(msg);
+      notify({ type: 'success', message: msg });
+    } catch (err) {
+      const errMsg = err.response?.data?.error || err.message || 'Renewal request failed.';
+      setStatusError(errMsg);
+      notify({ type: 'error', message: errMsg });
+    } finally {
+      setRequestingRenewalId(null);
+    }
+  };
+
+  const handleRemoveSingle = (credentialId) => {
+    if (!window.confirm('Remove this credential from your local browser wallet?')) return;
+    removeCredential(credentialId);
+    const msg = t('accessibility.voiceMessages.credentialRemoved');
+    setStatusMessage(msg);
+    notify({ type: 'info', message: msg, voiceText: msg });
+    setStatusError(null);
   };
 
   const copyToClipboard = (text, id) => {
@@ -84,38 +160,69 @@ export default function WalletPage() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Multi-Credential Sovereign Wallet</span>
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('wallet.badge')}</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Digital Identity Wallet
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('wallet.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Your self-sovereign digital identity vault. All private attributes and secrets are kept strictly in local
-              browser memory. You selectively generate cryptographic proofs on demand.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('wallet.subtitle')}
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0 self-start md:self-auto">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 self-start md:self-auto">
             <Link
               to="/issuer"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-sm transition-all shadow-lg shadow-cyan-950"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-xs sm:text-sm transition-all shadow-lg shadow-cyan-950"
             >
-              <Sparkles className="w-4 h-4" />
-              <span>Mint New Credential</span>
+              <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t('wallet.issueNew')}</span>
             </Link>
             {credentials.length > 0 && (
               <button
-                onClick={clearWallet}
-                className="p-2.5 rounded-xl bg-slate-800 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border border-slate-700 transition-colors"
-                title="Clear all credentials"
+                type="button"
+                onClick={handleSyncAllStatuses}
+                disabled={syncingAll}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
+                title={t('wallet.syncAll')}
               >
-                <Trash2 className="w-4 h-4" />
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingAll ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{syncingAll ? t('wallet.syncing') : t('wallet.syncAll')}</span>
+              </button>
+            )}
+            {credentials.length > 0 && (
+              <button
+                type="button"
+                onClick={clearWallet}
+                aria-label={t('wallet.clearWallet')}
+                className="p-2.5 rounded-xl bg-slate-800 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border border-slate-700 transition-colors"
+                title={t('wallet.clearWallet')}
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>
             )}
           </div>
         </div>
       </div>
+
+      {(walletError || statusError) && (
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-3 text-rose-300 text-xs">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{walletError || statusError}</span>
+          </div>
+          <button
+            onClick={() => {
+              setStatusError(null);
+              setWalletError(null);
+            }}
+            className="text-slate-400 hover:text-white"
+          >
+            &times;
+          </button>
+        </div>
+      )}
 
       {statusMessage && (
         <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-between text-cyan-300 text-xs">
@@ -176,7 +283,11 @@ export default function WalletPage() {
               const cred = item.credential;
               const type = cred.credentialType || 'AGE';
               const isSelected = cred.credentialId === (activeItem?.credential?.credentialId);
-              const isRevoked = cred.status === 'REVOKED';
+              const effectiveStatus = getEffectiveCredentialStatus(cred);
+              const validity = getRemainingValidityInfo(cred.expiresAt);
+              const isBadStatus = effectiveStatus === 'REVOKED' || effectiveStatus === 'EXPIRED';
+              const isExpiringSoon = effectiveStatus === 'ACTIVE' && validity.isExpiringSoon;
+              const badgeLabel = isExpiringSoon ? 'EXPIRING SOON' : effectiveStatus;
 
               return (
                 <div
@@ -194,27 +305,32 @@ export default function WalletPage() {
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        isRevoked
+                        isBadStatus
                           ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                          : isExpiringSoon
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                           : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                       }`}
                     >
-                      {cred.status}
+                      {badgeLabel}
                     </span>
                   </div>
 
                   <div className="text-xs font-bold text-slate-200">
                     {type === 'STUDENT'
-                      ? cred.collegeName || item.privateData?.collegeName || 'Student ID'
+                      ? cred.collegeName || item.privateData?.collegeName || 'Student Credential'
                       : type === 'KYC'
                       ? `KYC Tier ${cred.kycTier || item.privateData?.kycTier || 1}`
                       : type === 'HUMAN'
-                      ? `Verified Human (${cred.livenessScore || 98}%)`
-                      : `Civil ID (Age ${item.privateData?.age || '21'})`}
+                      ? `Verified Human Credential`
+                      : 'Age Verification Credential'}
                   </div>
 
-                  <div className="text-[10px] text-slate-500 font-mono mt-1 truncate">
-                    ID: {cred.credentialId}
+                  <div className="text-[10px] text-slate-500 truncate mt-1">
+                    Issuer: {cred.issuerId}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
+                    Exp: {cred.expiresAt ? new Date(cred.expiresAt).toLocaleDateString() : 'N/A'} • {validity.label}
                   </div>
                 </div>
               );
@@ -231,22 +347,32 @@ export default function WalletPage() {
                       <h2 className="text-lg font-bold text-white">
                         {activeItem.credential.credentialType || 'AGE'} Credential
                       </h2>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          activeItem.credential.status === 'REVOKED'
-                            ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                            : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        }`}
-                      >
-                        {activeItem.credential.status}
-                      </span>
+                      {(() => {
+                        const activeStatus = getEffectiveCredentialStatus(activeItem.credential);
+                        const validity = getRemainingValidityInfo(activeItem.credential.expiresAt);
+                        const isExpiringSoon = activeStatus === 'ACTIVE' && validity.isExpiringSoon;
+                        const label = isExpiringSoon ? 'EXPIRING SOON' : activeStatus;
+                        return (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              activeStatus === 'REVOKED' || activeStatus === 'EXPIRED'
+                                ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                : isExpiringSoon
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            }`}
+                          >
+                            {label}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <p className="text-xs text-slate-400 font-mono mt-0.5">
                       {activeItem.credential.credentialId}
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => handleCheckStatus(activeItem.credential.credentialId)}
                       disabled={checkingStatus}
@@ -255,6 +381,21 @@ export default function WalletPage() {
                       <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
                       <span>Check Revocation</span>
                     </button>
+                    {getEffectiveCredentialStatus(activeItem.credential) !== 'REVOKED' && (
+                      <button
+                        type="button"
+                        onClick={() => handleRequestRenewal(activeItem.credential.credentialId)}
+                        disabled={requestingRenewalId === activeItem.credential.credentialId}
+                        className="px-3 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 disabled:opacity-50 text-amber-300 text-xs font-semibold flex items-center gap-1.5 transition-colors border border-amber-500/40"
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>
+                          {requestingRenewalId === activeItem.credential.credentialId
+                            ? 'Requesting...'
+                            : 'Request Renewal'}
+                        </span>
+                      </button>
+                    )}
                     <button
                       onClick={() => setQrModalCred(activeItem.credential)}
                       className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
@@ -262,21 +403,51 @@ export default function WalletPage() {
                       <QrCode className="w-3.5 h-3.5" />
                       <span>Export QR</span>
                     </button>
+                    <button
+                      onClick={() => handleRemoveSingle(activeItem.credential.credentialId)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950 text-slate-400 hover:text-rose-300 text-xs font-semibold flex items-center gap-1 transition-colors border border-slate-700 hover:border-rose-500/40"
+                      title="Remove credential from wallet"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove</span>
+                    </button>
                   </div>
                 </div>
 
                 {/* Public On-Chain & Issuer Metadata */}
                 <div className="space-y-3 font-mono text-xs">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                     <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
                       <span className="text-slate-500 text-[10px] uppercase font-sans block">Issuer Authority</span>
                       <span className="text-slate-200 truncate block">{activeItem.credential.issuerId}</span>
                     </div>
                     <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-                      <span className="text-slate-500 text-[10px] uppercase font-sans block">Issued Timestamp</span>
+                      <span className="text-slate-500 text-[10px] uppercase font-sans block">Issued Date</span>
                       <span className="text-slate-200 block">
-                        {new Date(activeItem.credential.issuedAt).toLocaleString()}
+                        {activeItem.credential.issuedAt
+                          ? new Date(activeItem.credential.issuedAt).toLocaleString()
+                          : 'N/A'}
                       </span>
+                    </div>
+                    <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+                      <span className="text-slate-500 text-[10px] uppercase font-sans block">Expiration Date</span>
+                      <span className="text-slate-200 block">
+                        {activeItem.credential.expiresAt
+                          ? new Date(activeItem.credential.expiresAt).toLocaleString()
+                          : 'N/A'}
+                      </span>
+                    </div>
+                    <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+                      <span className="text-slate-500 text-[10px] uppercase font-sans block">Remaining Validity</span>
+                      {(() => {
+                        const validity = getRemainingValidityInfo(activeItem.credential.expiresAt);
+                        const color = validity.isExpired
+                          ? 'text-rose-400'
+                          : validity.isExpiringSoon
+                          ? 'text-amber-300'
+                          : 'text-emerald-400';
+                        return <span className={`font-bold block ${color}`}>{validity.label}</span>;
+                      })()}
                     </div>
                   </div>
 
@@ -351,7 +522,9 @@ export default function WalletPage() {
                     </div>
                   ) : (
                     <p className="text-[11px] text-slate-500">
-                      Private witness values are protected. Click "Reveal" above to inspect the salt and secret.
+                      Private witness values are hidden by default. Click "Reveal Witness Secrets" above to inspect the
+                      salt and secret. Demo notice: localStorage is unencrypted plaintext in this prototype—avoid storing
+                      real personal data and clear wallet storage on shared devices.
                     </p>
                   )}
                 </div>
@@ -362,29 +535,71 @@ export default function WalletPage() {
       )}
 
       {/* QR Code Export Modal */}
-      {qrModalCred && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-sm bg-slate-900 rounded-2xl border border-cyan-500/30 p-6 space-y-5 text-center shadow-2xl">
-            <h3 className="font-bold text-white text-base">Export Credential QR</h3>
-            <p className="text-xs text-slate-400 font-mono truncate">{qrModalCred.credentialId}</p>
+      {qrModalCred && (() => {
+        const exportPayloadObj = buildCredentialQrPayload(qrModalCred);
+        const exportPayloadStr = JSON.stringify(exportPayloadObj);
+        const isExpired = qrModalCred.expiresAt && new Date(qrModalCred.expiresAt) < new Date();
+        const isRevoked = qrModalCred.status === 'REVOKED';
 
-            <div className="flex justify-center">
-              <QrCodeSvg value={JSON.stringify(qrModalCred)} size={220} />
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+            <div className="w-full max-w-sm bg-slate-900 rounded-2xl border border-cyan-500/30 p-6 space-y-4 text-center shadow-2xl">
+              <div>
+                <h3 className="font-bold text-white text-base">Export Credential QR</h3>
+                <p className="text-xs text-slate-400 font-mono truncate mt-0.5">{qrModalCred.credentialId}</p>
+              </div>
+
+              {(isRevoked || isExpired) && (
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px] flex items-center justify-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isRevoked
+                      ? 'Warning: This credential is REVOKED and will be rejected by verifiers.'
+                      : 'Warning: This credential has EXPIRED.'}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex justify-center">
+                <QrCodeSvg
+                  value={exportPayloadStr}
+                  size={230}
+                  title={`ZK-Trust Credential ${qrModalCred.credentialId}`}
+                />
+              </div>
+
+              <div className="text-left p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-[11px]">
+                <div className="text-[10px] font-bold text-emerald-400 uppercase tracking-wide">
+                  Privacy-Minimal Public Payload
+                </div>
+                <p className="text-slate-400 leading-relaxed">
+                  Encodes only protocol version, credential ID, type, issuer ID, Poseidon commitment, issued/expiry
+                  timestamps, and Ed25519 signature.
+                </p>
+                <p className="text-slate-500">
+                  Excludes DOB, exact age, student ID, full name, and secret salt.
+                </p>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  onClick={() => copyToClipboard(exportPayloadStr, 'qr_export')}
+                  className="flex-1 py-2.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  {copiedKey === 'qr_export' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'qr_export' ? 'Copied' : 'Copy Payload'}</span>
+                </button>
+                <button
+                  onClick={() => setQrModalCred(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold"
+                >
+                  Close
+                </button>
+              </div>
             </div>
-
-            <p className="text-[11px] text-slate-500">
-              Only public commitment and cryptographic signature are contained in this QR code.
-            </p>
-
-            <button
-              onClick={() => setQrModalCred(null)}
-              className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold"
-            >
-              Close
-            </button>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

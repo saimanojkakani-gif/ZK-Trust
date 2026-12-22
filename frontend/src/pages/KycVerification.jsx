@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   FileCheck2,
   ShieldCheck,
@@ -16,6 +17,7 @@ import { apiService } from '../services/api';
 import { Link } from 'react-router-dom';
 
 export default function KycVerification() {
+  const { t } = useTranslation();
   const { credentials } = useWallet();
   const [targetTier, setTargetTier] = useState(2);
   const [verifying, setVerifying] = useState(false);
@@ -117,12 +119,11 @@ export default function KycVerification() {
               <FileCheck2 className="w-3.5 h-3.5" />
               <span>Feature 3 • Zero-Knowledge KYC</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Privacy-Preserving KYC Verification
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('kyc.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Satisfy strict Anti-Money Laundering (AML) and Know-Your-Customer regulations by proving your verified
-              compliance tier without handing over high-resolution passport scans or personal files.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('kyc.subtitle')}
             </p>
           </div>
 

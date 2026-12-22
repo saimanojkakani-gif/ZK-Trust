@@ -122,3 +122,86 @@ node tests/phase2_backend.test.js
 * **Anti-Replay Nonce:** 128-bit cryptographic challenge nonce generated per request
 * **Nullifier:** $Poseidon(secret, nonce)$ computed inside the circuit to guarantee single-use verification
 * **Smart Contract:** `contracts/IssuerRegistry.sol` (Solidity `^0.8.20`) with role-based admin controls and on-chain transparency events
+
+---
+
+## 6. NFR – Performance, Testing and Deployment
+
+### System Prerequisites
+* **Node.js:** `>= 18.0.0` (tested on Node `v24.22.3`)
+* **npm:** `>= 9.0.0`
+* **OS:** Windows 10/11, Linux, or macOS
+
+### One-Command Setup
+Installs root (`c8` coverage tooling), `backend/`, and `frontend/` dependencies, and creates `backend/.env` from `backend/.env.example` only if it does not already exist (never overwrites existing `.env`):
+
+```bash
+npm run setup
+```
+
+### One-Command Application Startup
+Starts both the Express backend (`http://localhost:5001`) and Vite frontend (`http://localhost:5173`) from a single terminal, polls `/api/health`, prefixes logs cleanly, and shuts down both services together on `Ctrl+C`:
+
+```bash
+npm run start:all
+```
+
+* **Backend API:** `http://localhost:5001`
+* **Backend Health:** `http://localhost:5001/api/health`
+* **Frontend App:** `http://localhost:5173`
+
+### Environment Variables (`backend/.env.example`)
+| Variable | Purpose | Default / Notes |
+| --- | --- | --- |
+| `PORT` | Backend HTTP port | `5001` (avoids Windows Hyper-V port 5000 blocks) |
+| `DATABASE_URL` | Optional PostgreSQL connection string | Empty = embedded `pg-mem` |
+| `ISSUER_ID` / `ISSUER_NAME` | Default civil authority issuer metadata | `did:zktrust:issuer:gov-demo-1` |
+| `CHALLENGE_EXPIRY_SECONDS` | Verification challenge nonce lifetime | `300` (5 minutes) |
+| `VERIFIER_API_KEY` | Optional API key for external verifier APIs | Empty (disabled in local demo) |
+| `AUTH_JWT_SECRET` | HMAC-SHA256 JWT signing secret | Runtime CSPRNG if unset |
+| `AUTH_TOKEN_TTL_SECONDS` | JWT lifetime | `3600` (1 hour) |
+| `ENFORCE_RBAC` | Enforce strict JWT RBAC on legacy routes too | `false` (`true` for strict mode) |
+| `DEMO_*_PASSWORD` | Optional overrides for seeded demo role passwords | Hashed with salted `scrypt` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | SMTP config for university registrar OTP emails | Required for real OTP email delivery |
+
+### Automated Testing & Coverage (`>= 60%` Required)
+Runs all 14 automated test suites sequentially under **`c8`** measuring real statement, branch, function, and line coverage across `backend/src/controllers/**`, `backend/src/services/**`, and `backend/src/middleware/**`:
+
+```bash
+npm test
+```
+
+Run the standalone 9-step end-to-end lifecycle test:
+
+```bash
+npm run test:e2e
+```
+
+### Performance Testing (`< 5000 ms` Required)
+Benchmarks real Groth16 proof generation (`snarkjs.groth16.fullProve`) against the compiled Circom circuit using high-resolution `process.hrtime.bigint()` timing:
+
+```bash
+npm run test:performance
+```
+
+Expected output format:
+
+```text
+ZK-TRUST PERFORMANCE REPORT
+--------------------------
+Test: Groth16 Proof Generation
+Iterations: 5
+Average Time: 196.66 ms
+Minimum Time: 138.55 ms
+Maximum Time: 410.27 ms
+Avg Verify Time: 13.11 ms
+Required Threshold: < 5000 ms
+Status: PASS
+```
+
+### Troubleshooting
+* **`EADDRINUSE` on port 5000 (Windows):** Use the default `PORT=5001` configured in `backend/.env`.
+* **University email OTP returns `503 EMAIL_NOT_CONFIGURED`:** Populate `SMTP_*` and `EMAIL_FROM` inside `backend/.env`.
+* **Backend offline indicator in UI:** Confirm `npm run start:all` reports `HEALTHY` on `http://localhost:5001/api/health`.
+* **Re-running clean setup:** Delete `node_modules/` directories only if needed and rerun `npm run setup`.
+

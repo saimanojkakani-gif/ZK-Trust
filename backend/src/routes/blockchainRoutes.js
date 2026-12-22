@@ -7,6 +7,8 @@ import {
   syncIssuersWithBlockchain,
 } from '../services/blockchainService.js';
 
+import { optionalRbac } from '../middleware/auth.js';
+
 const router = express.Router();
 
 router.get('/status', async (req, res) => {
@@ -39,7 +41,7 @@ router.get('/issuers/:id', async (req, res) => {
   }
 });
 
-router.post('/sync', async (req, res) => {
+router.post('/sync', optionalRbac('ISSUER', 'ADMIN'), async (req, res) => {
   try {
     await syncIssuersWithBlockchain();
     return res.json({ message: 'Issuers synchronized with on-chain registry successfully.' });

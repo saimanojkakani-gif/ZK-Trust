@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   GraduationCap,
   ShieldCheck,
@@ -19,8 +20,10 @@ import {
 import { useWallet } from '../context/WalletContext';
 import { apiService } from '../services/api';
 import { Link } from 'react-router-dom';
+import RegisterUniversityModal from '../components/RegisterUniversityModal';
 
 export default function StudentVerification() {
+  const { t } = useTranslation();
   const { credentials } = useWallet();
   const [verifying, setVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState(null);
@@ -30,13 +33,7 @@ export default function StudentVerification() {
   // University Directory State
   const [colleges, setColleges] = useState([]);
   const [showRegisterModal, setShowRegisterModal] = useState(false);
-  const [registering, setRegistering] = useState(false);
   const [regSuccess, setRegSuccess] = useState(null);
-
-  // University Registration Form
-  const [newUniName, setNewUniName] = useState('Carnegie Mellon University');
-  const [newUniDomain, setNewUniDomain] = useState('cmu.edu');
-  const [newUniEmail, setNewUniEmail] = useState('registrar@cmu.edu');
 
   // Find student credential in wallet
   const studentCredItem = credentials.find(
@@ -129,25 +126,11 @@ export default function StudentVerification() {
     }
   };
 
-  const handleRegisterUniversity = async (e) => {
-    e.preventDefault();
-    try {
-      setRegistering(true);
-      setError(null);
-      await apiService.registerUniversity({
-        universityName: newUniName,
-        officialDomain: newUniDomain,
-        contactEmail: newUniEmail,
-      });
-      setRegSuccess(`University "${newUniName}" successfully registered with accredited Ed25519 keypair!`);
-      setShowRegisterModal(false);
-      await fetchColleges();
-      setTimeout(() => setRegSuccess(null), 3500);
-    } catch (err) {
-      setError(err.response?.data?.error || err.message || 'Registration failed.');
-    } finally {
-      setRegistering(false);
-    }
+  const handleUniversityRegistered = async (registeredName) => {
+    setRegSuccess(`University "${registeredName}" successfully registered with verified email and accredited Ed25519 keypair!`);
+    setShowRegisterModal(false);
+    await fetchColleges();
+    setTimeout(() => setRegSuccess(null), 5000);
   };
 
   return (
@@ -160,12 +143,11 @@ export default function StudentVerification() {
               <GraduationCap className="w-3.5 h-3.5" />
               <span>Feature 1 • Accredited Collegiate Trust</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Privacy-Preserving Student Verification
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('student.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Prove active enrollment and university credentials for academic benefits, discounts, and campus access
-              without leaking your home address, date of birth, grades, or personal student file.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('student.subtitle')}
             </p>
           </div>
 
@@ -289,9 +271,17 @@ export default function StudentVerification() {
             <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
               {colleges.map((c) => (
                 <div key={c.issuer_id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800/80 text-xs">
-                  <div className="font-semibold text-slate-200">{c.org_name || c.name}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-semibold text-slate-200 truncate">{c.org_name || c.name}</div>
+                    {c.email_verified && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                        <Check className="w-2.5 h-2.5" />
+                        Verified
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[10px] text-slate-500 flex justify-between items-center mt-1">
-                    <span>{c.official_domain}</span>
+                    <span>{c.institutional_domain || c.official_domain}</span>
                     <span className="text-emerald-400 font-bold">{c.total_students_issued || 0} Students</span>
                   </div>
                 </div>
@@ -388,74 +378,12 @@ export default function StudentVerification() {
         </div>
       </div>
 
-      {/* Register University Modal */}
-      {showRegisterModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md bg-slate-900 rounded-2xl border border-emerald-500/30 p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400">
-                <Building2 className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-bold text-white text-base">Accredit New University</h3>
-                <p className="text-slate-400 text-xs">Register collegiate authority and issue Ed25519 signing keys.</p>
-              </div>
-            </div>
-
-            <form onSubmit={handleRegisterUniversity} className="space-y-4 text-xs">
-              <div className="space-y-1">
-                <label className="text-slate-300 font-medium">University / College Name</label>
-                <input
-                  type="text"
-                  required
-                  value={newUniName}
-                  onChange={(e) => setNewUniName(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-slate-300 font-medium">Official Institutional Domain</label>
-                <input
-                  type="text"
-                  required
-                  value={newUniDomain}
-                  onChange={(e) => setNewUniDomain(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-slate-300 font-medium">Registrar Contact Email</label>
-                <input
-                  type="email"
-                  required
-                  value={newUniEmail}
-                  onChange={(e) => setNewUniEmail(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="flex justify-end gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowRegisterModal(false)}
-                  className="px-4 py-2 rounded-xl text-slate-400 hover:text-slate-200 text-xs font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={registering}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-md"
-                >
-                  {registering ? 'Accrediting...' : 'Register University'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Register University Modal with Email Validation & OTP Verification */}
+      <RegisterUniversityModal
+        isOpen={showRegisterModal}
+        onClose={() => setShowRegisterModal(false)}
+        onRegistered={handleUniversityRegistered}
+      />
     </div>
   );
 }

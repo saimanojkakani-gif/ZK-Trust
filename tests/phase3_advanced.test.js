@@ -17,6 +17,12 @@ import {
   issueKycCredential,
 } from '../backend/src/controllers/issuerController.js';
 import {
+  sendUniversityEmailOtp,
+  verifyUniversityEmailOtp,
+} from '../backend/src/controllers/universityEmailController.js';
+import { setDnsResolverForTest, resetDnsResolver } from '../backend/src/services/emailValidationService.js';
+import { setEmailTransporterForTest, resetEmailTransporter } from '../backend/src/services/emailService.js';
+import {
   revokeCredential,
   getRevocationStatus,
   batchCheckStatus,
@@ -83,19 +89,58 @@ async function runPhase3Tests() {
 
   let berkeleyIssuerId = null;
   await test('Accredits and registers University of California, Berkeley as collegiate issuer', async () => {
-    const { req, res } = mockReqRes({
-      universityName: 'University of California Berkeley',
-      officialDomain: 'berkeley.edu',
-      country: 'US',
-      contactEmail: 'registrar@berkeley.edu',
-      accreditationBody: 'Western Association of Schools and Colleges (WASC)',
+    let capturedOtp = null;
+    setDnsResolverForTest(async () => [{ exchange: 'aspmx.l.google.com', priority: 1 }]);
+    setEmailTransporterForTest({
+      sendMail: async ({ text }) => {
+        const match = text.match(/OTP is:\s*(\d{6})/);
+        capturedOtp = match ? match[1] : null;
+        return { messageId: 'test-msg-berkeley' };
+      },
     });
-    await registerUniversity(req, res);
-    assert.strictEqual(res.getStatusCode(), 201);
-    const data = res.getData();
-    assert(data.university.issuerId.includes('berkeley'));
-    assert(data.university.publicKey.includes('BEGIN PUBLIC KEY'));
-    berkeleyIssuerId = data.university.issuerId;
+
+    try {
+      // 1. Send OTP to registrar email
+      const { req: sendReq, res: sendRes } = mockReqRes({
+        email: 'registrar@berkeley.edu',
+        officialDomain: 'berkeley.edu',
+        universityName: 'University of California Berkeley',
+      });
+      await sendUniversityEmailOtp(sendReq, sendRes);
+      assert.strictEqual(sendRes.getStatusCode(), 200);
+      assert(capturedOtp && /^\d{6}$/.test(capturedOtp), 'OTP must be delivered via email transport');
+
+      // 2. Verify OTP
+      const { req: verifyReq, res: verifyRes } = mockReqRes({
+        email: 'registrar@berkeley.edu',
+        otp: capturedOtp,
+        officialDomain: 'berkeley.edu',
+      });
+      await verifyUniversityEmailOtp(verifyReq, verifyRes);
+      assert.strictEqual(verifyRes.getStatusCode(), 200);
+      const verificationToken = verifyRes.getData().verificationToken;
+      assert(verificationToken, 'Verification token must be returned after OTP confirmation');
+
+      // 3. Register university with verified token
+      const { req, res } = mockReqRes({
+        universityName: 'University of California Berkeley',
+        officialDomain: 'berkeley.edu',
+        country: 'US',
+        contactEmail: 'registrar@berkeley.edu',
+        verificationToken,
+        accreditationBody: 'Western Association of Schools and Colleges (WASC)',
+      });
+      await registerUniversity(req, res);
+      assert.strictEqual(res.getStatusCode(), 201);
+      const data = res.getData();
+      assert(data.university.issuerId.includes('berkeley'));
+      assert(data.university.publicKey.includes('BEGIN PUBLIC KEY'));
+      assert.strictEqual(data.university.emailVerified, true);
+      berkeleyIssuerId = data.university.issuerId;
+    } finally {
+      resetDnsResolver();
+      resetEmailTransporter();
+    }
   });
 
   await test('Colleges directory lists accredited universities with student metrics', async () => {

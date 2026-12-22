@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { ShieldCheck, EyeOff, CheckCircle, XCircle, AlertTriangle, Lock } from 'lucide-react';
 
 export default function ConsentModal({
@@ -8,23 +9,29 @@ export default function ConsentModal({
   onReject,
   isProving,
 }) {
+  const { t } = useTranslation();
   if (!isOpen || !challenge) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="cyber-card w-full max-w-lg p-6 bg-[#0c1322] border-cyan-500/50 shadow-2xl shadow-cyan-500/20 relative">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="consent-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
+    >
+      <div className="cyber-card w-full max-w-lg p-4 sm:p-6 bg-[#0c1322] border-cyan-500/50 shadow-2xl shadow-cyan-500/20 relative max-h-[92vh] overflow-y-auto">
         
         {/* Modal Header */}
         <div className="flex items-center gap-3 pb-4 border-b border-slate-800">
-          <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
-            <Lock className="w-6 h-6" />
+          <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 shrink-0">
+            <Lock className="w-6 h-6" aria-hidden="true" />
           </div>
-          <div>
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              Identity Verification Consent
+          <div className="min-w-0">
+            <h3 id="consent-modal-title" className="text-base sm:text-lg font-bold text-white flex items-center gap-2 break-words">
+              {t('consent.title')}
             </h3>
-            <p className="text-xs text-slate-400">
-              Review and approve what information will be disclosed.
+            <p className="text-xs text-slate-400 break-words">
+              {t('consent.subtitle')}
             </p>
           </div>
         </div>
@@ -87,15 +94,15 @@ export default function ConsentModal({
         </div>
 
         {/* Actions */}
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+        <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 pt-4 border-t border-slate-800">
           <button
             type="button"
             onClick={onReject}
             disabled={isProving}
             className="cyber-btn-secondary text-xs sm:text-sm px-4 py-2"
           >
-            <XCircle className="w-4 h-4 text-rose-400" />
-            <span>Reject Request</span>
+            <XCircle className="w-4 h-4 text-rose-400" aria-hidden="true" />
+            <span>{t('consent.reject')}</span>
           </button>
 
           <button
@@ -106,13 +113,13 @@ export default function ConsentModal({
           >
             {isProving ? (
               <>
-                <span className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                <span>Computing Groth16 Proof...</span>
+                <span className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                <span>{t('consent.generating')}</span>
               </>
             ) : (
               <>
-                <ShieldCheck className="w-4 h-4" />
-                <span>Approve & Generate Proof</span>
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                <span>{t('consent.approve')}</span>
               </>
             )}
           </button>

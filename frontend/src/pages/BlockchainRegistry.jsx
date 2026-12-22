@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Link2,
   Cpu,
@@ -14,6 +15,7 @@ import {
 import { apiService } from '../services/api';
 
 export default function BlockchainRegistry() {
+  const { t } = useTranslation();
   const [status, setStatus] = useState(null);
   const [issuers, setIssuers] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -70,12 +72,11 @@ export default function BlockchainRegistry() {
               <Link2 className="w-3.5 h-3.5" />
               <span>Feature 7 • EVM Decentralized Trust Anchor</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Blockchain-Based Issuer Registry
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('blockchain.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Public on-chain registry for trusted issuer identities and cryptographic keys. Provides censorship-resistant
-              verification anchors on EVM testnets without storing any personal data on-chain.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('blockchain.subtitle')}
             </p>
           </div>
 

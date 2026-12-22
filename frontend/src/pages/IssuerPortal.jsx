@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   Landmark,
   KeyRound,
@@ -17,12 +18,15 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
+import { useAccessibility } from '../context/AccessibilityContext';
 import { apiService } from '../services/api';
 
 export default function IssuerPortal() {
+  const { t } = useTranslation();
+  const { notify } = useAccessibility();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { addCredential } = useWallet();
+  const { addCredential, credentials } = useWallet();
 
   const [issuers, setIssuers] = useState([]);
   const [selectedIssuerId, setSelectedIssuerId] = useState('did:zktrust:issuer:gov-demo-1');
@@ -163,8 +167,16 @@ export default function IssuerPortal() {
 
       setIssuedResult(res);
       addCredential(res.credential, res.privateData);
+      fetchIssuerStats(selectedIssuerId);
+      notify({
+        type: 'success',
+        message: t('issuer.submitSuccess'),
+        voiceText: t('accessibility.voiceMessages.credentialIssued'),
+      });
     } catch (err) {
-      setErrorMessage(err.response?.data?.error || err.message || 'Issuance failed.');
+      const msg = err.response?.data?.error || err.message || 'Issuance failed.';
+      setErrorMessage(msg);
+      notify({ type: 'error', message: msg });
     } finally {
       setIsSubmitting(false);
     }
@@ -188,13 +200,11 @@ export default function IssuerPortal() {
               <Landmark className="w-3.5 h-3.5" />
               <span>Feature 5 • Multi-Issuer Credential Mint</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Accredited Issuer Authority Portal
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('issuer.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Universities, colleges, KYC providers, and civil authorities issue tamper-proof cryptographic credentials
-              signed with Ed25519 private keys. Only public commitments are recorded; private witness secrets are
-              transferred securely to the user's wallet.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('issuer.subtitle')}
             </p>
           </div>
         </div>
@@ -305,7 +315,18 @@ export default function IssuerPortal() {
                 return (
                   <button
                     key={tab.id}
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      setErrorMessage(null);
+                      const typeMap = {
+                        STUDENT: 'UNIVERSITY',
+                        AGE: 'GOVERNMENT',
+                        KYC: 'KYC_PROVIDER',
+                        HUMAN: 'HUMAN_ATTESTER',
+                      };
+                      const preferred = issuers.find((i) => i.issuer_type === typeMap[tab.id]);
+                      if (preferred) setSelectedIssuerId(preferred.issuer_id);
+                    }}
                     className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
                       activeTab === tab.id
                         ? 'bg-blue-600 text-white shadow-md'
@@ -533,7 +554,9 @@ export default function IssuerPortal() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
                     <CheckCircle className="w-5 h-5 text-emerald-400" />
-                    <span>Credential Successfully Minted and Saved to Wallet!</span>
+                    <span>
+                      Credential Minted &amp; Saved to Wallet ({credentials.length} stored)
+                    </span>
                   </div>
                   <button
                     onClick={() => navigate('/wallet')}

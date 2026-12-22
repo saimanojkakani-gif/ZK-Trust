@@ -1,100 +1,53 @@
 import React, { useMemo } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import { AlertCircle } from 'lucide-react';
 
 /**
- * Lightweight pure JavaScript QR Code matrix generator (QR Code Model 2 / Byte mode)
- * Zero external npm dependencies, produces clean scalable SVG.
+ * Standards-compliant ISO/IEC 18004 QR Code Model 2 renderer using qrcode.react.
+ * Produces real scannable SVG QR codes with quiet zone margin.
  */
-function generateQrMatrix(text) {
-  // Simple deterministic QR module matrix generation
-  // For standard challenge URLs/JSON payloads
-  const size = 25; // 25x25 matrix
-  const matrix = Array(size).fill(0).map(() => Array(size).fill(false));
+export default function QrCodeSvg({
+  value,
+  size = 220,
+  level = null,
+  className = '',
+  title = 'ZK-Trust Scannable QR Code',
+}) {
+  const stringValue = typeof value === 'string' ? value : value ? JSON.stringify(value) : '';
 
-  function setFinder(r, c) {
-    for (let i = 0; i < 7; i++) {
-      for (let j = 0; j < 7; j++) {
-        if (
-          i === 0 || i === 6 || j === 0 || j === 6 ||
-          (i >= 2 && i <= 4 && j >= 2 && j <= 4)
-        ) {
-          matrix[r + i][c + j] = true;
-        } else {
-          matrix[r + i][c + j] = false;
-        }
-      }
-    }
+  // Choose error correction automatically for optimal scannability:
+  // 'M' (15%) for normal session payloads; 'L' (7%) for larger signed credential payloads.
+  const effectiveLevel = useMemo(() => {
+    if (level) return level;
+    return stringValue.length > 350 ? 'L' : 'M';
+  }, [level, stringValue.length]);
+
+  if (!stringValue) {
+    return (
+      <div
+        style={{ width: size, height: size }}
+        className={`inline-flex flex-col items-center justify-center p-4 bg-slate-950 border border-slate-800 rounded-xl text-slate-400 text-xs text-center gap-2 ${className}`}
+      >
+        <AlertCircle className="w-5 h-5 text-slate-500" />
+        <span>No QR payload available</span>
+      </div>
+    );
   }
-
-  // Set 3 Finder Patterns
-  setFinder(0, 0);
-  setFinder(0, size - 7);
-  setFinder(size - 7, 0);
-
-  // Timing patterns
-  for (let i = 8; i < size - 8; i++) {
-    matrix[6][i] = i % 2 === 0;
-    matrix[i][6] = i % 2 === 0;
-  }
-
-  // Deterministic hash based on text payload to populate data modules
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-
-  let bitIndex = 0;
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      // Skip finder zones
-      const inTopLeft = r < 9 && c < 9;
-      const inTopRight = r < 9 && c >= size - 9;
-      const inBottomLeft = r >= size - 9 && c < 9;
-      const inTiming = r === 6 || c === 6;
-
-      if (!inTopLeft && !inTopRight && !inBottomLeft && !inTiming) {
-        const charCode = text.charCodeAt(bitIndex % text.length) || 0;
-        const bit = ((hash ^ (r * 31 + c * 17) ^ (charCode << (bitIndex % 5))) & 1) === 1;
-        matrix[r][c] = bit;
-        bitIndex++;
-      }
-    }
-  }
-
-  return matrix;
-}
-
-export default function QrCodeSvg({ value, size = 220, className = '' }) {
-  const matrix = useMemo(() => generateQrMatrix(value || 'zktrust'), [value]);
-  const matrixSize = matrix.length;
-  const cellSize = size / matrixSize;
 
   return (
     <div className={`inline-block p-3 bg-white rounded-xl shadow-lg ${className}`}>
-      <svg
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        className="w-full h-auto"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <rect width={size} height={size} fill="#ffffff" rx={8} />
-        {matrix.map((row, r) =>
-          row.map((cell, c) => {
-            if (!cell) return null;
-            return (
-              <rect
-                key={`${r}-${c}`}
-                x={c * cellSize}
-                y={r * cellSize}
-                width={cellSize + 0.3}
-                height={cellSize + 0.3}
-                fill="#0f172a"
-              />
-            );
-          })
-        )}
-      </svg>
+      <QRCodeSVG
+        value={stringValue}
+        size={size}
+        level={effectiveLevel}
+        includeMargin={false}
+        marginSize={2}
+        bgColor="#ffffff"
+        fgColor="#0f172a"
+        title={title}
+        role="img"
+        aria-label={title}
+      />
     </div>
   );
 }

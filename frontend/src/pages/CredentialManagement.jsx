@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ShieldAlert,
   Ban,
@@ -15,6 +16,7 @@ import { apiService } from '../services/api';
 import { useWallet } from '../context/WalletContext';
 
 export default function CredentialManagement() {
+  const { t } = useTranslation();
   const { updateCredentialStatus } = useWallet();
   const [credentials, setCredentials] = useState([]);
   const [revocations, setRevocations] = useState([]);
@@ -81,12 +83,11 @@ export default function CredentialManagement() {
               <ShieldAlert className="w-3.5 h-3.5" />
               <span>Feature 6 • Cryptographic Revocation Registry</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Credential Lifecycle & Revocation Hub
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('credentials.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Inspect all issued credentials and maintain public transparency. Authorized issuers can immediately revoke
-              compromised, expired, or superseded credentials to block any future zero-knowledge verification attempts.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('credentials.subtitle')}
             </p>
           </div>
 

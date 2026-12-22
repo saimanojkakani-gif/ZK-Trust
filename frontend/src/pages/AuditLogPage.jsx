@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   History,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
 import { apiService } from '../services/api';
 
 export default function AuditLogPage() {
+  const { t } = useTranslation();
   const [logs, setLogs] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -80,31 +82,32 @@ export default function AuditLogPage() {
               <History className="w-3.5 h-3.5" />
               <span>Feature 10 • Zero-Knowledge Compliance Logs</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Privacy-Preserving Audit Trail
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight break-words">
+              {t('audit.title')}
             </h1>
-            <p className="text-slate-400 text-sm max-w-2xl">
-              Immutable verification records logged with mathematical certainty. Every event verifies predicates and
-              single-use nullifiers with zero storage of names, dates of birth, or confidential documents.
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl break-words">
+              {t('audit.subtitle')}
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0 self-start md:self-auto">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 self-start md:self-auto">
             <button
+              type="button"
               onClick={exportLogsJson}
               disabled={logs.length === 0}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-all border border-slate-700"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Export JSON</span>
             </button>
             <button
+              type="button"
               onClick={fetchLogs}
               disabled={isLoading}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-all shadow-md"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>{t('common.refresh')}</span>
             </button>
           </div>
         </div>
@@ -184,17 +187,18 @@ export default function AuditLogPage() {
             <thead className="bg-slate-950/80 text-slate-400 font-sans border-b border-slate-800">
               <tr>
                 <th className="py-3 px-4 font-semibold">Timestamp</th>
+                <th className="py-3 px-4 font-semibold">Ref / Event ID</th>
                 <th className="py-3 px-4 font-semibold">Verifier Relying Party</th>
                 <th className="py-3 px-4 font-semibold">Verified Claim</th>
                 <th className="py-3 px-4 font-semibold">Result</th>
-                <th className="py-3 px-4 font-semibold">Single-Use Nullifier</th>
-                <th className="py-3 px-4 font-semibold">Reason / Audit Proof</th>
+                <th className="py-3 px-4 font-semibold">Nonce / Nullifier</th>
+                <th className="py-3 px-4 font-semibold">Reason Code / Details</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               {logs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500 font-sans">
+                  <td colSpan={7} className="py-8 text-center text-slate-500 font-sans">
                     {isLoading ? 'Loading records...' : 'No verification events found.'}
                   </td>
                 </tr>
@@ -205,6 +209,10 @@ export default function AuditLogPage() {
                     <tr key={log.id} className="hover:bg-slate-800/30 transition-colors">
                       <td className="py-3 px-4 text-slate-400 whitespace-nowrap font-sans">
                         {new Date(log.verified_at).toLocaleTimeString()}
+                      </td>
+                      <td className="py-3 px-4 text-[10px] text-slate-400 max-w-[160px] truncate" title={log.request_id}>
+                        <div className="text-slate-300 truncate">{log.request_id}</div>
+                        {log.event_id && <div className="text-cyan-400/80 truncate">{log.event_id}</div>}
                       </td>
                       <td className="py-3 px-4 font-sans font-medium text-slate-200">
                         {log.verifier_name}
@@ -228,9 +236,15 @@ export default function AuditLogPage() {
                         )}
                       </td>
                       <td className="py-3 px-4 font-mono text-[11px] text-slate-400 max-w-xs truncate" title={log.nullifier}>
-                        {log.nullifier === 'n/a' ? 'n/a' : `${log.nullifier.slice(0, 14)}...`}
+                        {log.nonce_status && (
+                          <span className="text-[10px] font-bold text-slate-300 block">{log.nonce_status}</span>
+                        )}
+                        <span>{log.nullifier === 'n/a' ? 'n/a' : `${log.nullifier.slice(0, 14)}...`}</span>
                       </td>
                       <td className="py-3 px-4 text-[11px] font-sans text-slate-400">
+                        {log.reason_code && (
+                          <span className="font-mono text-[10px] text-slate-300 block">{log.reason_code}</span>
+                        )}
                         {log.rejection_reason || (
                           <span className="text-emerald-400/80 font-mono text-[10px]">Groth16 & Ed25519 Verified</span>
                         )}

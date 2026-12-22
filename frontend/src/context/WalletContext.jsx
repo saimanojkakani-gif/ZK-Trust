@@ -1,156 +1,185 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { apiService } from '../services/api';
+import {
+  LOCAL_STORAGE_KEY,
+  LEGACY_STORAGE_KEY,
+  loadWalletState,
+  saveWalletState,
+  addCredentialEntry,
+  removeCredentialEntry,
+  applyStatusUpdates,
+} from '../utils/walletStore';
 
 const WalletContext = createContext();
 
-const LOCAL_STORAGE_KEY = 'zktrust_wallet_data_v2';
-const LEGACY_STORAGE_KEY = 'zktrust_wallet_data';
+function getStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
 
 export function WalletProvider({ children }) {
   const [currentRole, setCurrentRole] = useState('user'); // 'user' | 'issuer' | 'verifier' | 'student' | 'admin'
-  const [credentials, setCredentials] = useState([]);
-  const [activeCredentialId, setActiveCredentialId] = useState(null);
+  const [walletState, setWalletState] = useState(() => loadWalletState(getStorage()));
+  const [walletError, setWalletError] = useState(null);
   const [activeChallenge, setActiveChallenge] = useState(null);
   const [consentModalOpen, setConsentModalOpen] = useState(false);
   const [verificationResult, setVerificationResult] = useState(null);
+  const lastSyncedIdsRef = useRef('');
 
-  // Load saved credentials from localStorage on mount
+  const { credentials, activeCredentialId } = walletState;
+
+  // Surface any storage load error once on mount
   useEffect(() => {
-    try {
-      const savedV2 = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (savedV2) {
-        const parsed = JSON.parse(savedV2);
-        if (Array.isArray(parsed.credentials) && parsed.credentials.length > 0) {
-          setCredentials(parsed.credentials);
-          setActiveCredentialId(parsed.activeCredentialId || parsed.credentials[0].credential.credentialId);
-          return;
-        }
-      }
+    if (walletState.error) {
+      setWalletError(walletState.error);
+    }
+  }, [walletState.error]);
 
-      // Fallback: check legacy single credential
-      const legacySaved = localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (legacySaved) {
-        const parsed = JSON.parse(legacySaved);
-        if (parsed.credential && parsed.privateData) {
-          const item = { credential: parsed.credential, privateData: parsed.privateData };
-          setCredentials([item]);
-          setActiveCredentialId(parsed.credential.credentialId);
-        }
-      }
-    } catch (e) {
-      console.warn('Could not restore wallet from storage:', e);
+  // Persist credentials cleanly preserving exact zktrust_wallet_data_v2 schema
+  const persistState = useCallback((nextCredentials, nextActiveId) => {
+    const res = saveWalletState(getStorage(), nextCredentials, nextActiveId);
+    if (!res.ok) {
+      setWalletError(res.error);
     }
   }, []);
 
-  // Persist credentials whenever they change
-  const persistState = (newCreds, newActiveId) => {
-    try {
-      localStorage.setItem(
-        LOCAL_STORAGE_KEY,
-        JSON.stringify({ credentials: newCreds, activeCredentialId: newActiveId })
-      );
-    } catch (e) {
-      console.warn('Failed to persist wallet to storage:', e);
-    }
-  };
+  const setActiveCredentialId = useCallback(
+    (credentialId) => {
+      setWalletState((prev) => {
+        const next = { ...prev, activeCredentialId: credentialId };
+        persistState(next.credentials, next.activeCredentialId);
+        return next;
+      });
+    },
+    [persistState]
+  );
 
-  const addCredential = (newCred, newPrivateData) => {
-    setCredentials((prev) => {
-      // Replace if existing ID or prepend new
-      const filtered = prev.filter((c) => c.credential.credentialId !== newCred.credentialId);
-      const updated = [{ credential: newCred, privateData: newPrivateData }, ...filtered];
-      persistState(updated, newCred.credentialId);
-      return updated;
-    });
-    setActiveCredentialId(newCred.credentialId);
-  };
+  const walletStateRef = useRef(walletState);
+  walletStateRef.current = walletState;
+
+  const addCredential = useCallback(
+    (newCred, newPrivateData) => {
+      const res = addCredentialEntry(walletStateRef.current, newCred, newPrivateData);
+      if (res.error) {
+        setWalletError(res.error);
+        return { added: false, duplicate: false, error: res.error };
+      }
+
+      setWalletError(null);
+      const nextState = {
+        credentials: res.credentials,
+        activeCredentialId: res.activeCredentialId,
+        error: null,
+      };
+      walletStateRef.current = nextState;
+      setWalletState(nextState);
+      persistState(res.credentials, res.activeCredentialId);
+      return { added: res.added, duplicate: res.duplicate, error: null };
+    },
+    [persistState]
+  );
 
   // Backward compatibility: saveWalletCredential
-  const saveWalletCredential = (newCred, newPrivateData) => {
-    addCredential(newCred, newPrivateData);
-  };
+  const saveWalletCredential = useCallback(
+    (newCred, newPrivateData) => addCredential(newCred, newPrivateData),
+    [addCredential]
+  );
 
-  const removeCredential = (credentialId) => {
-    setCredentials((prev) => {
-      const updated = prev.filter((c) => c.credential.credentialId !== credentialId);
-      const nextActive = updated.length > 0 ? updated[0].credential.credentialId : null;
-      persistState(updated, nextActive);
-      setActiveCredentialId(nextActive);
-      return updated;
-    });
-  };
+  const removeCredential = useCallback(
+    (credentialId) => {
+      const res = removeCredentialEntry(walletStateRef.current, credentialId);
+      const nextState = {
+        credentials: res.credentials,
+        activeCredentialId: res.activeCredentialId,
+        error: null,
+      };
+      walletStateRef.current = nextState;
+      setWalletState(nextState);
+      persistState(res.credentials, res.activeCredentialId);
+    },
+    [persistState]
+  );
 
-  const updateCredentialStatus = (credentialId, status, revocationDetails = null) => {
-    setCredentials((prev) => {
-      const updated = prev.map((item) => {
-        if (item.credential.credentialId === credentialId) {
-          return {
-            ...item,
-            credential: {
-              ...item.credential,
-              status,
-              revocationDetails,
-            },
-          };
-        }
-        return item;
-      });
-      persistState(updated, activeCredentialId);
-      return updated;
-    });
-  };
+  const updateCredentialStatus = useCallback(
+    (credentialId, status, revocationDetails = null) => {
+      const res = applyStatusUpdates(walletStateRef.current, [{ credentialId, status, revocationDetails }]);
+      if (!res.changed) return;
+      const nextState = {
+        credentials: res.credentials,
+        activeCredentialId: res.activeCredentialId,
+        error: null,
+      };
+      walletStateRef.current = nextState;
+      setWalletState(nextState);
+      persistState(res.credentials, res.activeCredentialId);
+    },
+    [persistState]
+  );
 
-  const syncWalletRevocations = async () => {
-    if (credentials.length === 0) return;
+  const syncWalletRevocations = useCallback(async () => {
+    if (credentials.length === 0) return { synced: 0, error: null };
     try {
       const ids = credentials.map((c) => c.credential.credentialId);
       const res = await apiService.batchCheckStatus(ids);
       if (Array.isArray(res.statuses)) {
-        setCredentials((prev) => {
-          let changed = false;
-          const updated = prev.map((item) => {
-            const check = res.statuses.find((s) => s.credentialId === item.credential.credentialId);
-            if (check && (check.status !== item.credential.status)) {
-              changed = true;
-              return {
-                ...item,
-                credential: {
-                  ...item.credential,
-                  status: check.status,
-                  revocationDetails: check.revocationDetails,
-                },
-              };
-            }
-            return item;
-          });
-          if (changed) {
-            persistState(updated, activeCredentialId);
+        setWalletState((prev) => {
+          const updated = applyStatusUpdates(prev, res.statuses);
+          if (updated.changed) {
+            persistState(updated.credentials, updated.activeCredentialId);
           }
-          return updated;
+          return {
+            credentials: updated.credentials,
+            activeCredentialId: updated.activeCredentialId,
+            error: null,
+          };
         });
+        return { synced: res.statuses.length, error: null };
       }
+      return { synced: 0, error: null };
     } catch (e) {
-      console.warn('Could not auto-sync wallet revocations:', e);
+      const msg = e.response?.data?.error || e.message || 'Could not sync credential statuses.';
+      console.warn('Could not auto-sync wallet revocations:', msg);
+      return { synced: 0, error: msg };
     }
-  };
+  }, [credentials, persistState]);
 
+  // Auto-sync revocation statuses whenever the set of stored credential IDs changes
   useEffect(() => {
-    if (credentials.length > 0) {
+    if (credentials.length === 0) {
+      lastSyncedIdsRef.current = '';
+      return;
+    }
+    const idSignature = credentials
+      .map((c) => c.credential.credentialId)
+      .sort()
+      .join('|');
+    if (idSignature && idSignature !== lastSyncedIdsRef.current) {
+      lastSyncedIdsRef.current = idSignature;
       syncWalletRevocations();
     }
-  }, [credentials.length]);
+  }, [credentials, syncWalletRevocations]);
 
-  const clearWallet = () => {
-    setCredentials([]);
-    setActiveCredentialId(null);
+  const clearWallet = useCallback(() => {
+    setWalletState({ credentials: [], activeCredentialId: null, error: null });
+    setWalletError(null);
+    lastSyncedIdsRef.current = '';
     try {
-      localStorage.removeItem(LOCAL_STORAGE_KEY);
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-    } catch (e) {}
-  };
+      const storage = getStorage();
+      storage?.removeItem(LOCAL_STORAGE_KEY);
+      storage?.removeItem(LEGACY_STORAGE_KEY);
+    } catch (e) {
+      setWalletError(`Failed to clear wallet storage: ${e.message}`);
+    }
+  }, []);
 
   // Active credential and private witness data getters
-  const activeItem = credentials.find((c) => c.credential.credentialId === activeCredentialId) || credentials[0] || null;
+  const activeItem =
+    credentials.find((c) => c.credential.credentialId === activeCredentialId) ||
+    credentials[0] ||
+    null;
   const credential = activeItem ? activeItem.credential : null;
   const privateData = activeItem ? activeItem.privateData : null;
 
@@ -165,6 +194,8 @@ export function WalletProvider({ children }) {
         activeItem,
         credential,
         privateData,
+        walletError,
+        setWalletError,
         addCredential,
         saveWalletCredential,
         removeCredential,

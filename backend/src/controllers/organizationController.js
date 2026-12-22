@@ -8,7 +8,8 @@ import { registerCustomIssuerKeys } from '../services/issuerKeyManager.js';
 export async function getOrganizations(req, res) {
   try {
     const result = await query(
-      `SELECT org_id, name, org_type, contact_email, website, is_verified, created_at 
+      `SELECT org_id, name, org_type, contact_email, registrar_email, institutional_domain,
+              email_verified, email_verified_at, website, is_verified, created_at 
        FROM organizations 
        ORDER BY name ASC`
     );
@@ -88,12 +89,13 @@ export async function registerIssuer(req, res) {
     const issuerId = `did:zktrust:issuer:${name.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
 
     // Ensure Organization exists
+    const normalizedEmail = contactEmail ? contactEmail.trim().toLowerCase() : `${effectiveOrgId}@example.com`;
     const orgCheck = await query('SELECT org_id FROM organizations WHERE org_id = $1', [effectiveOrgId]);
     if (orgCheck.rows.length === 0) {
       await query(
         `INSERT INTO organizations (org_id, name, org_type, contact_email, website, is_verified)
          VALUES ($1, $2, $3, $4, $5, true)`,
-        [effectiveOrgId, orgName, orgType, contactEmail || `${effectiveOrgId}@example.com`, website || 'https://example.com']
+        [effectiveOrgId, orgName, orgType, normalizedEmail, website || 'https://example.com']
       );
     }
 
